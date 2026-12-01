@@ -42,7 +42,23 @@ const FONT_OPTIONS = [
   { value: '"Courier New", "Liberation Mono", "DejaVu Sans Mono", monospace', label: 'Courier New' },
 ]
 
-const SIZE_OPTIONS = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt']
+const SIZE_OPTIONS = [
+  '5pt',
+  '6pt',
+  '7pt',
+  '8pt',
+  '9pt',
+  '10pt',
+  '11pt',
+  '12pt',
+  '14pt',
+  '16pt',
+  '18pt',
+  '20pt',
+  '24pt',
+  '28pt',
+  '36pt',
+]
 
 const TABLE_PICKER_COLS = 10
 const TABLE_PICKER_ROWS = 8
