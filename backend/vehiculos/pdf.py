@@ -24,6 +24,8 @@ from .models import EmisionDocumentoVehiculo
 _ACTA_META_KEYS = (
     'solicitud_numero',
     'solicitud_folio',
+    'fecha_solicitud',
+    'solicitud_fecha',
     'solicitante_nombre',
     'solicitante_rut',
     'solicitante_cargo',
@@ -123,7 +125,7 @@ def build_acta_entrega_vehiculo_pdf(vehiculo, user=None, request=None):
     Solo asigna Nº con ``emitir=1`` y guarda el PDF en EmisionDocumentoVehiculo.
     ``reutilizar=1`` / ``emision_id`` redescarga el PDF guardado (o regenera si no hay archivo).
     """
-    from .correlativos import emitir_acta_entrega, ultima_emision_acta
+    from .correlativos import emitir_acta_entrega, parse_fecha_solicitud, ultima_emision_acta
 
     proposito = proposito_from_vehiculo_acta(vehiculo)
     plantilla, error = _plantilla_or_error(proposito)
@@ -135,6 +137,7 @@ def build_acta_entrega_vehiculo_pdf(vehiculo, user=None, request=None):
 
     emitir = _truthy(params.get('emitir') or data.get('emitir'))
     reutilizar = _truthy(params.get('reutilizar') or data.get('reutilizar'))
+    editar = _truthy(params.get('editar') or data.get('editar'))
     emision_id = params.get('emision_id') or data.get('emision_id')
     folio_forzado = meta.get('solicitud_numero') or meta.get('solicitud_folio') or ''
 
@@ -156,13 +159,19 @@ def build_acta_entrega_vehiculo_pdf(vehiculo, user=None, request=None):
                 {'error': 'No se encontró esa emisión de acta para el vehículo.'},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        stored = _stored_emision_response(emision)
-        if stored is not None:
-            return stored
         folio = emision.folio
-        # Completar meta desde snapshot si no vino en el request.
-        for key, value in (emision.meta or {}).items():
-            meta.setdefault(key, value)
+        if not editar:
+            stored = _stored_emision_response(emision)
+            if stored is not None:
+                return stored
+            # Completar meta desde snapshot si no vino en el request.
+            for key, value in (emision.meta or {}).items():
+                meta.setdefault(key, value)
+        else:
+            # Edición: lo que viene en el request pisa el snapshot guardado.
+            merged = dict(emision.meta or {})
+            merged.update(meta)
+            meta = merged
     elif emitir:
         emision = emitir_acta_entrega(
             vehiculo,
@@ -196,6 +205,12 @@ def build_acta_entrega_vehiculo_pdf(vehiculo, user=None, request=None):
                 meta.setdefault(key, value)
     # Vista previa: folio vacío (no quema correlativo).
 
+    fecha_solicitud = parse_fecha_solicitud(
+        meta.get('fecha_solicitud') or meta.get('solicitud_fecha'),
+        fallback=(getattr(emision, 'fecha_solicitud', None) if emision else None),
+    )
+    meta['fecha_solicitud'] = fecha_solicitud.isoformat()
+
     meta['solicitud_numero'] = folio
     meta['solicitud_folio'] = folio
     context = context_from_acta_entrega_vehiculo(vehiculo, user=user, meta=meta)
@@ -214,7 +229,21 @@ def build_acta_entrega_vehiculo_pdf(vehiculo, user=None, request=None):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
-    if emitir and emision is not None and not emision.archivo:
+    if editar and emision is not None:
+        # Misma solicitud (folio intacto): actualiza snapshot y reemplaza el PDF.
+        snapshot = {
+            key: value
+            for key, value in meta.items()
+            if key not in ('solicitud_numero', 'solicitud_folio')
+        }
+        emision.meta = snapshot
+        emision.solicitante_nombre = (snapshot.get('solicitante_nombre') or '')[:200]
+        emision.solicitante_rut = (snapshot.get('solicitante_rut') or '')[:20]
+        emision.fecha_solicitud = fecha_solicitud
+        if emision.archivo:
+            emision.archivo.delete(save=False)
+        _save_pdf_on_emision(emision, pdf)
+    elif emitir and emision is not None and not emision.archivo:
         _save_pdf_on_emision(emision, pdf)
     elif emision is not None and not emision.archivo and folio:
         # Emisiones antiguas sin archivo: guardar la regeneración.

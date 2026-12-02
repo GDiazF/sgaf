@@ -371,6 +371,11 @@ class EmisionDocumentoVehiculo(models.Model):
     )
     solicitante_nombre = models.CharField(max_length=200, blank=True, default='')
     solicitante_rut = models.CharField(max_length=20, blank=True, default='')
+    fecha_solicitud = models.DateField(
+        default=timezone.localdate,
+        verbose_name='Fecha de la solicitud',
+        help_text='Fecha que va impresa en el acta (variable solicitud_fecha).',
+    )
     emitido_por = models.ForeignKey(
         'auth.User',
         on_delete=models.SET_NULL,

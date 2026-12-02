@@ -102,6 +102,7 @@ class EmisionDocumentoVehiculoSerializer(serializers.ModelSerializer):
             'folio',
             'solicitante_nombre',
             'solicitante_rut',
+            'fecha_solicitud',
             'meta',
             'tiene_archivo',
             'emitido_por',

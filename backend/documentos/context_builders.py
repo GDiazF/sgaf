@@ -1303,6 +1303,26 @@ def context_from_acta_entrega_vehiculo(vehiculo, user=None, meta=None):
     meta = meta or {}
     folio = (meta.get('solicitud_numero') or meta.get('solicitud_folio') or '').strip()
 
+    # Fecha de la solicitud: elegida al emitir/editar (ISO o dd-mm-aaaa en meta).
+    # Por defecto hoy; puede ser anterior. Si viene un date, se usa tal cual.
+    raw_fecha_solicitud = meta.get('fecha_solicitud') or meta.get('solicitud_fecha')
+    fecha_solicitud = None
+    if hasattr(raw_fecha_solicitud, 'strftime'):
+        fecha_solicitud = raw_fecha_solicitud
+    elif raw_fecha_solicitud:
+        from datetime import datetime
+
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y'):
+            try:
+                fecha_solicitud = datetime.strptime(
+                    str(raw_fecha_solicitud).strip()[:10], fmt,
+                ).date()
+                break
+            except (TypeError, ValueError):
+                continue
+    if fecha_solicitud is None:
+        fecha_solicitud = date.today()
+
     solicitante_nombre = (meta.get('solicitante_nombre') or '').strip()
     solicitante_rut = (meta.get('solicitante_rut') or '').strip()
     solicitante_cargo = (meta.get('solicitante_cargo') or '').strip()
@@ -1321,6 +1341,17 @@ def context_from_acta_entrega_vehiculo(vehiculo, user=None, meta=None):
     ctx.update({
         'solicitud_numero': folio,
         'solicitud_folio': folio,
+        'solicitud_fecha': _fmt_date(fecha_solicitud),
+        'solicitud_fecha_largo': (
+            f'{fecha_solicitud.day} de '
+            f'{MESES.get(fecha_solicitud.month, fecha_solicitud.month)} de '
+            f'{fecha_solicitud.year}'
+        ),
+        'solicitud_fecha_larga': (
+            f'{fecha_solicitud.day} de '
+            f'{MESES.get(fecha_solicitud.month, fecha_solicitud.month)} de '
+            f'{fecha_solicitud.year}'
+        ),
         'solicitante_nombre': solicitante_nombre,
         'solicitante_rut': solicitante_rut,
         'solicitante_cargo': solicitante_cargo,

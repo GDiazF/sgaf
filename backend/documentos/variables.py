@@ -879,6 +879,25 @@ VARIABLE_GROUPS = [
                 'hint': 'Igual que solicitud_numero (alias).',
             },
             {
+                'key': 'solicitud_fecha',
+                'label': 'Fecha de la solicitud (ingresada al crear)',
+                'type': 'text',
+                'hint': (
+                    'Fecha que se ingresa al crear o editar la solicitud del vehículo '
+                    '(dd-mm-aaaa). Por defecto hoy, puede ser anterior.'
+                ),
+            },
+            {
+                'key': 'solicitud_fecha_largo',
+                'label': 'Fecha larga de la solicitud (ingresada al crear)',
+                'type': 'text',
+                'hint': (
+                    'La fecha ingresada al crear o editar la solicitud del vehículo, '
+                    'escrita en texto: ej. «2 de diciembre de 2026». No es la fecha '
+                    'de hoy ni la de emisión. Alias: solicitud_fecha_larga.'
+                ),
+            },
+            {
                 'key': 'solicitante_nombre',
                 'label': 'Solicitante · Nombre',
                 'type': 'text',
@@ -1141,6 +1160,9 @@ SAMPLE_CONTEXT = {
     # Flota / vehículos
     'solicitud_numero': 'SOL-2026-0001',
     'solicitud_folio': 'SOL-2026-0001',
+    'solicitud_fecha': '02-12-2026',
+    'solicitud_fecha_largo': '2 de diciembre de 2026',
+    'solicitud_fecha_larga': '2 de diciembre de 2026',
     'vehiculo_nombre': 'JMC Vigus Work (SLGF-29)',
     'vehiculo_marca': 'JMC',
     'vehiculo_modelo': 'Vigus Work',

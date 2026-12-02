@@ -1,10 +1,22 @@
 """Folios correlativos para documentos de flota (ej. SOL-2026-0001)."""
 
-from datetime import date
+from datetime import date, datetime
 
 from django.db import transaction
 
 from .models import CorrelativoDocumentoVehiculo, EmisionDocumentoVehiculo
+
+
+def parse_fecha_solicitud(value, fallback=None):
+    """Acepta yyyy-mm-dd / dd-mm-yyyy / dd/mm/yyyy; sin piso (puede ser anterior)."""
+    raw = str(value or '').strip()
+    if raw:
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y'):
+            try:
+                return datetime.strptime(raw[:10], fmt).date()
+            except (TypeError, ValueError):
+                continue
+    return fallback or date.today()
 
 
 def next_folio_solicitud(anio=None):
@@ -50,6 +62,10 @@ def emitir_acta_entrega(vehiculo, user=None, folio=None, meta=None):
     if user is not None and getattr(user, 'is_authenticated', False):
         user_id = getattr(user, 'pk', None)
     snapshot = dict(meta or {})
+    fecha_solicitud = parse_fecha_solicitud(
+        snapshot.get('fecha_solicitud') or snapshot.get('solicitud_fecha'),
+    )
+    snapshot['fecha_solicitud'] = fecha_solicitud.isoformat()
     return EmisionDocumentoVehiculo.objects.create(
         vehiculo=vehiculo,
         tipo=EmisionDocumentoVehiculo.TIPO_ACTA,
@@ -57,5 +73,6 @@ def emitir_acta_entrega(vehiculo, user=None, folio=None, meta=None):
         meta=snapshot,
         solicitante_nombre=(snapshot.get('solicitante_nombre') or '')[:200],
         solicitante_rut=(snapshot.get('solicitante_rut') or '')[:20],
+        fecha_solicitud=fecha_solicitud,
         emitido_por_id=user_id,
     )

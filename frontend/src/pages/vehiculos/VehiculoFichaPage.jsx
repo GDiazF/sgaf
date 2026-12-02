@@ -69,6 +69,13 @@ const SKIP_FORM_KEYS = new Set([
 ])
 const DATE_FIELDS = new Set(['fecha_adquisicion', 'fecha_inscripcion'])
 
+function todayISO() {
+  const d = new Date()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${mm}-${dd}`
+}
+
 function formatDateCL(value) {
   if (!value) return '—'
   const raw = String(value).slice(0, 10)
@@ -206,15 +213,34 @@ export default function VehiculoFichaPage() {
   const [pendingDelete, setPendingDelete] = useState(null)
   const [pdfBusy, setPdfBusy] = useState(null)
   const [actaModalOpen, setActaModalOpen] = useState(false)
-  const [actaModalMode, setActaModalMode] = useState('preview') // preview | emitir | reutilizar
+  const [actaModalMode, setActaModalMode] = useState('preview') // preview | emitir | reutilizar | editar
   const [actaSolicitanteId, setActaSolicitanteId] = useState('')
+  const [actaFechaSolicitud, setActaFechaSolicitud] = useState(todayISO)
+  const [actaEditingEmision, setActaEditingEmision] = useState(null)
 
-  const openActaModal = (mode) => {
-    const defaultId =
-      (vehiculo?.conductores_detalle || [])[0]?.id
-      || (vehiculo?.conductores || [])[0]
-      || ''
-    setActaSolicitanteId(defaultId ? String(defaultId) : '')
+  const openActaModal = (mode, emision = null) => {
+    if (mode === 'editar' && emision) {
+      const rut = emision.solicitante_rut || emision.meta?.solicitante_rut || ''
+      const nombre = emision.solicitante_nombre || emision.meta?.solicitante_nombre || ''
+      const match = funcionarios.find(
+        (f) =>
+          (rut && String(f.rut || '') === String(rut)) ||
+          (nombre && String(f.nombre_funcionario || '') === String(nombre)),
+      )
+      setActaEditingEmision(emision)
+      setActaSolicitanteId(match ? String(match.id) : '')
+      setActaFechaSolicitud(
+        String(emision.fecha_solicitud || emision.meta?.fecha_solicitud || todayISO()).slice(0, 10),
+      )
+    } else {
+      const defaultId =
+        (vehiculo?.conductores_detalle || [])[0]?.id
+        || (vehiculo?.conductores || [])[0]
+        || ''
+      setActaEditingEmision(null)
+      setActaSolicitanteId(defaultId ? String(defaultId) : '')
+      setActaFechaSolicitud(todayISO())
+    }
     setActaModalMode(mode)
     setActaModalOpen(true)
   }
@@ -259,6 +285,7 @@ export default function VehiculoFichaPage() {
     const {
       emitir = false,
       reutilizar = false,
+      editar = false,
       emisionId = null,
       folioHint = '',
       meta = {},
@@ -269,13 +296,15 @@ export default function VehiculoFichaPage() {
         : `vehiculos/flota/${id}/hoja-vida/`
     const busyKey =
       kind === 'acta'
-        ? emisionId
-          ? `acta-dl-${emisionId}`
-          : emitir
-            ? 'acta-emitir'
-            : reutilizar
-              ? 'acta-ultima'
-              : 'acta-preview'
+        ? editar && emisionId
+          ? `acta-edit-${emisionId}`
+          : emisionId
+            ? `acta-dl-${emisionId}`
+            : emitir
+              ? 'acta-emitir'
+              : reutilizar
+                ? 'acta-ultima'
+                : 'acta-preview'
         : 'hoja'
     const filename =
       kind === 'acta'
@@ -292,6 +321,7 @@ export default function VehiculoFichaPage() {
               {
                 ...(emitir ? { emitir: 1 } : {}),
                 ...(reutilizar ? { reutilizar: 1 } : {}),
+                ...(editar ? { editar: 1 } : {}),
                 ...(emisionId ? { emision_id: emisionId } : {}),
                 ...meta,
               },
@@ -326,6 +356,13 @@ export default function VehiculoFichaPage() {
           text: 'Acta emitida: se guardó el PDF y el Nº de solicitud.',
         })
       }
+      if (kind === 'acta' && editar) {
+        await loadEmisiones()
+        notify({
+          variant: 'success',
+          text: 'Acta actualizada: se regeneró el PDF con el mismo Nº de solicitud.',
+        })
+      }
       setActaModalOpen(false)
     } catch (err) {
       let message = 'No se pudo generar el PDF.'
@@ -347,14 +384,39 @@ export default function VehiculoFichaPage() {
   }
 
   const confirmActaModal = async () => {
-    if (!selectedActaSolicitante) {
+    const isEditar = actaModalMode === 'editar'
+    if (!actaFechaSolicitud) {
+      notify({ variant: 'warning', text: 'Ingrese la fecha de la solicitud.' })
+      return
+    }
+    if (!selectedActaSolicitante && !isEditar) {
       notify({ variant: 'warning', text: 'Seleccione el funcionario solicitante.' })
       return
     }
-    const meta = buildSolicitanteMeta(selectedActaSolicitante)
+    if (!selectedActaSolicitante && isEditar && !actaEditingEmision?.solicitante_nombre) {
+      notify({ variant: 'warning', text: 'Seleccione el funcionario solicitante.' })
+      return
+    }
+    // Al editar sin cambiar el solicitante, se conserva el snapshot guardado.
+    const baseMeta =
+      isEditar && actaEditingEmision
+        ? {
+            ...(actaEditingEmision.meta || {}),
+            solicitante_nombre: actaEditingEmision.solicitante_nombre || '',
+            solicitante_rut: actaEditingEmision.solicitante_rut || '',
+          }
+        : {}
+    const meta = {
+      ...baseMeta,
+      ...(selectedActaSolicitante ? buildSolicitanteMeta(selectedActaSolicitante) : {}),
+      fecha_solicitud: actaFechaSolicitud,
+    }
     await downloadVehiculoPdf('acta', {
       emitir: actaModalMode === 'emitir',
       reutilizar: actaModalMode === 'reutilizar',
+      editar: isEditar,
+      emisionId: isEditar ? actaEditingEmision?.id : null,
+      folioHint: isEditar ? actaEditingEmision?.folio : '',
       meta,
     })
   }
@@ -1219,6 +1281,12 @@ export default function VehiculoFichaPage() {
         render: (row) => row.folio || '—',
       },
       {
+        key: 'fecha_solicitud',
+        header: 'Fecha solicitud',
+        render: (row) =>
+          formatDateCL(row.fecha_solicitud || row.meta?.fecha_solicitud),
+      },
+      {
         key: 'emitido_en',
         header: 'Emitida',
         render: (row) => formatDateTimeCL(row.emitido_en),
@@ -1243,6 +1311,16 @@ export default function VehiculoFichaPage() {
         className: 'col--actions',
         render: (row) => (
           <div className="data-table__actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={pdfBusy === `acta-edit-${row.id}`}
+              disabled={!!pdfBusy}
+              onClick={() => openActaModal('editar', row)}
+              title="Editar solicitante y fecha; regenera el PDF con el mismo Nº"
+            >
+              <Icon name="edit" size="sm" /> Editar
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -2058,9 +2136,11 @@ export default function VehiculoFichaPage() {
         title={
           actaModalMode === 'emitir'
             ? 'Emitir acta de entrega'
-            : actaModalMode === 'reutilizar'
-              ? `Reimprimir ${vehiculo?.ultima_solicitud_folio || 'acta'}`
-              : 'Vista previa del acta'
+            : actaModalMode === 'editar'
+              ? `Editar acta ${actaEditingEmision?.folio || ''}`
+              : actaModalMode === 'reutilizar'
+                ? `Reimprimir ${vehiculo?.ultima_solicitud_folio || 'acta'}`
+                : 'Vista previa del acta'
         }
         footer={
           <>
@@ -2075,13 +2155,20 @@ export default function VehiculoFichaPage() {
               variant="primary"
               onClick={confirmActaModal}
               loading={!!pdfBusy && pdfBusy.startsWith('acta')}
-              disabled={!!pdfBusy || !actaSolicitanteId}
+              disabled={
+                !!pdfBusy ||
+                !actaFechaSolicitud ||
+                (!actaSolicitanteId &&
+                  !(actaModalMode === 'editar' && actaEditingEmision?.solicitante_nombre))
+              }
             >
               {actaModalMode === 'emitir'
                 ? 'Emitir y descargar'
-                : actaModalMode === 'reutilizar'
-                  ? 'Reimprimir PDF'
-                  : 'Descargar vista previa'}
+                : actaModalMode === 'editar'
+                  ? 'Guardar y regenerar PDF'
+                  : actaModalMode === 'reutilizar'
+                    ? 'Reimprimir PDF'
+                    : 'Descargar vista previa'}
             </Button>
           </>
         }
@@ -2101,6 +2188,40 @@ export default function VehiculoFichaPage() {
               placeholder="Buscar funcionario…"
             />
           </Field>
+          <Field
+            label="Fecha de la solicitud"
+            htmlFor="acta-fecha-solicitud"
+            required
+            className="field--full"
+            hint="Por defecto hoy. Podés elegir una fecha anterior; va en la plantilla como «Fecha de la solicitud» (solicitud_fecha)."
+          >
+            <Input
+              id="acta-fecha-solicitud"
+              type="date"
+              value={actaFechaSolicitud}
+              onChange={(e) => setActaFechaSolicitud(e.target.value)}
+            />
+          </Field>
+          {!selectedActaSolicitante &&
+          actaModalMode === 'editar' &&
+          actaEditingEmision ? (
+            <>
+              <Field label="Nombre" htmlFor="acta-sol-nombre-guardado">
+                <Input
+                  id="acta-sol-nombre-guardado"
+                  value={actaEditingEmision.solicitante_nombre || '—'}
+                  readOnly
+                />
+              </Field>
+              <Field label="RUT" htmlFor="acta-sol-rut-guardado">
+                <Input
+                  id="acta-sol-rut-guardado"
+                  value={actaEditingEmision.solicitante_rut || '—'}
+                  readOnly
+                />
+              </Field>
+            </>
+          ) : null}
           {selectedActaSolicitante ? (
             <>
               <Field label="Nombre" htmlFor="acta-sol-nombre">
@@ -2148,6 +2269,12 @@ export default function VehiculoFichaPage() {
                 ? ` (el último fue ${vehiculo.ultima_solicitud_folio})`
                 : ''}
               . La vista previa no consume número.
+            </Alert>
+          ) : null}
+          {actaModalMode === 'editar' ? (
+            <Alert variant="info" className="field--full" title="Edición del acta">
+              Se conserva el Nº de solicitud {actaEditingEmision?.folio || ''} y se
+              regenera el PDF guardado con los datos nuevos. No consume correlativo.
             </Alert>
           ) : null}
         </div>
