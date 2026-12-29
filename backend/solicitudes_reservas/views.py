@@ -215,7 +215,7 @@ class SolicitudReservaViewSet(viewsets.ModelViewSet):
             # Lock granular por recurso para evitar doble aprobación concurrente (RES-CON-001/002)
             RecursoReservable.objects.select_for_update().get(pk=solicitud.recurso_id)
             solicitud = (
-                SolicitudReserva.objects.select_for_update()
+                SolicitudReserva.objects.select_for_update(of=('self',))
                 .select_related('recurso', 'solicitante')
                 .get(pk=solicitud.pk)
             )
