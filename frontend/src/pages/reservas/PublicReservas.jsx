@@ -53,6 +53,8 @@ export default function PublicReservas() {
   })
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [lastCreatedCode, setLastCreatedCode] = useState('')
 
   const { slots: TIME_SLOTS, configStart } = useMemo(
     () => buildTimeSlots(settings.hora_inicio, settings.hora_fin),
@@ -130,7 +132,6 @@ export default function PublicReservas() {
   const fetchData = useCallback(
     async ({ silent = false, includeCatalogs = false, signal } = {}) => {
       const showSpin = !silent
-      const startedAt = showSpin ? Date.now() : 0
       if (showSpin) {
         setRefreshing(true)
         setLoading(true)
@@ -146,7 +147,7 @@ export default function PublicReservas() {
             `reservas/solicitudes/?fecha_inicio__gte=${toDateStr(dStart)}&fecha_inicio__lte=${toDateStr(dEnd)}`,
             { signal },
           ),
-          publicApi.get('reservas/bloqueos/', { signal }).catch(() => ({ data: [] })),
+          publicApi.get('reservas/bloqueos/?vigentes=1', { signal }).catch(() => ({ data: [] })),
         ]
         if (includeCatalogs) {
           requests.push(
@@ -165,13 +166,13 @@ export default function PublicReservas() {
           setRecursos(rRes.data?.results || (Array.isArray(rRes.data) ? rRes.data : []))
           if (tRes?.data) setSettings(tRes.data)
         }
+        setLoadError('')
       } catch (e) {
         if (e?.code === 'ERR_CANCELED') return
         console.error('Error fetching public data:', e)
+        setLoadError('No se pudo cargar la disponibilidad. Intenta nuevamente.')
       } finally {
         if (showSpin) {
-          const elapsed = Date.now() - startedAt
-          if (elapsed < 750) await new Promise((r) => setTimeout(r, 750 - elapsed))
           setRefreshing(false)
           setLoading(false)
         }
@@ -358,14 +359,16 @@ export default function PublicReservas() {
     const handleSlotClick = (day, slotTime, recursoId) => {
     const rec = recursos.find((r) => r.id === recursoId)
     const x = getAntelacionDays(rec)
-    const limit = new Date()
-    limit.setHours(0, 0, 0, 0)
-    limit.setDate(limit.getDate() + x)
+    const fechaMinima = new Date()
+    fechaMinima.setHours(0, 0, 0, 0)
+    fechaMinima.setDate(fechaMinima.getDate() + x)
     const dayStr = toDateStr(day)
 
-        if (day <= limit) {
+    if (dayStr < toDateStr(fechaMinima)) {
       setSlotBloqueadoMsg(
-        `Este recurso requiere ${x} días de antelación. Bloqueado hasta el ${addDays(limit, 1).toLocaleDateString('es-CL')}.`,
+        x === 0
+          ? 'No se pueden realizar reservas para días anteriores a hoy.'
+          : `Este recurso requiere ${x} días de antelación. Disponible desde el ${fechaMinima.toLocaleDateString('es-CL')}.`,
       )
       setTimeout(() => setSlotBloqueadoMsg(''), 3500)
       return
@@ -432,13 +435,13 @@ export default function PublicReservas() {
 
   const handleSaveReserva = async () => {
     if (honeypot) return
-            await publicApi.post('reservas/solicitudes/', {
-                ...formData,
-                email_contacto: `${formData.email_contacto}@slepiquique.cl`,
-                fecha_inicio: `${formData.fecha}T${formData.horaInicio}:00`,
-                fecha_fin: `${formData.fecha}T${formData.horaFin}:00`,
-      estado: 'PENDIENTE',
+    const res = await publicApi.post('reservas/solicitudes/', {
+      ...formData,
+      email_contacto: `${formData.email_contacto}@slepiquique.cl`,
+      fecha_inicio: `${formData.fecha}T${formData.horaInicio}:00`,
+      fecha_fin: `${formData.fecha}T${formData.horaFin}:00`,
     })
+    setLastCreatedCode(res.data?.codigo_reserva || '')
   }
 
   const handleNuevaReservaClose = (result) => {
@@ -465,6 +468,15 @@ export default function PublicReservas() {
         title="Portal de Reservas"
         description="Solicita y gestiona recursos — SLEP Iquique"
       />
+
+      {loadError ? (
+        <Alert variant="danger" className="calendar-slot-alert">
+          <span>{loadError}</span>{' '}
+          <Button type="button" size="sm" variant="ghost" onClick={() => fetchData({ includeCatalogs: true })}>
+            Reintentar
+          </Button>
+        </Alert>
+      ) : null}
 
       <div
         className="calendar-module calendar-card"
@@ -702,7 +714,11 @@ export default function PublicReservas() {
         title="Solicitar Reserva"
         subtitle="Completa los datos; un administrador revisará tu solicitud"
         submitLabel="Enviar solicitud"
-        successDescription="¡Solicitud enviada! Un administrador revisará tu reserva pronto."
+        successDescription={
+          lastCreatedCode
+            ? `¡Solicitud enviada! Tu código de gestión es: ${lastCreatedCode}. Guárdalo para consultar, editar o anular tu reserva.`
+            : '¡Solicitud enviada! Un administrador revisará tu reserva pronto.'
+        }
       />
 
       <PublicManageModal

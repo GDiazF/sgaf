@@ -88,11 +88,11 @@ export default function WeekView({
                   const x =
                     typeof getAntelacionDays === 'function'
                       ? Number(getAntelacionDays(rec)) || 0
-                      : settings.dias_bloqueo_antelacion || 0
-                  const limit = new Date()
-                  limit.setHours(0, 0, 0, 0)
-                  limit.setDate(limit.getDate() + x)
-                  const isDayBlocked = day <= limit && !canBypass
+                      : Number(rec?.dias_antelacion) || 0
+                  const fechaMinima = new Date()
+                  fechaMinima.setHours(0, 0, 0, 0)
+                  fechaMinima.setDate(fechaMinima.getDate() + x)
+                  const isDayBlocked = dayS < toDateStr(fechaMinima) && !canBypass
 
                   return (
                     <div
@@ -100,7 +100,15 @@ export default function WeekView({
                       className={`calendar-grid__cell${dayS === todayStr ? ' is-today' : ''}${day.getDay() === 0 || day.getDay() === 6 ? ' is-weekend' : ''}${isDayBlocked ? ' is-blocked' : ''}`}
                       data-day-index={visibleDays.indexOf(day)}
                       onClick={() => !isDayBlocked && onSlotClick(day, '', rec.id)}
-                      role="presentation"
+                      onKeyDown={(e) => {
+                        if (!isDayBlocked && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault()
+                          onSlotClick(day, '', rec.id)
+                        }
+                      }}
+                      role={isDayBlocked ? 'presentation' : 'button'}
+                      tabIndex={isDayBlocked ? -1 : 0}
+                      aria-label={isDayBlocked ? undefined : `Reservar ${rec.nombre} el ${dayS}`}
                     >
                       {isDayBlocked ? (
                         <div className="calendar-grid__cell-blocked" aria-hidden />

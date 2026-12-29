@@ -90,12 +90,18 @@ else
 fi
 
 echo ">>> Esperando backend..."
+BACKEND_READY=false
 for i in $(seq 1 30); do
   if docker exec sgaf_backend_prod python manage.py check 2>/dev/null; then
+    BACKEND_READY=true
     break
   fi
   sleep 2
 done
+if [[ "$BACKEND_READY" != true ]]; then
+  echo "ERROR: sgaf_backend_prod no respondió a manage.py check tras 60s." >&2
+  exit 1
+fi
 
 echo ">>> Migraciones..."
 docker exec sgaf_backend_prod python manage.py migrate --noinput
@@ -109,8 +115,13 @@ docker exec sgaf_frontend_prod nginx -s reload
 
 echo ">>> Verificación post-despliegue..."
 BUNDLE_FILE="$(docker exec sgaf_frontend_prod sh -c 'ls /usr/share/nginx/html/assets/index-*.js 2>/dev/null | head -n 1' || true)"
-HEALTH_STATUS="$(docker exec sgaf_backend_prod python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=5); print(r.status)" 2>/dev/null || echo 'ERROR')"
+HEALTH_STATUS="$(docker exec sgaf_backend_prod python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health/?db=1', timeout=5); print(r.status)" 2>/dev/null || echo 'ERROR')"
 NGINX_GZIP="$(docker exec sgaf_frontend_prod sh -c 'nginx -T 2>/dev/null | grep -m1 "gzip on;"' || echo 'no detectado')"
+
+if [[ "$HEALTH_STATUS" != "200" ]]; then
+  echo "ERROR: Healthcheck de backend falló (estado=${HEALTH_STATUS})." >&2
+  exit 1
+fi
 
 PUBLIC_URL="$(sgaf_env_get .env SGAF_PUBLIC_URL)"
 echo ""

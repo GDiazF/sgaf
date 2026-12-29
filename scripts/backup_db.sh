@@ -1,36 +1,30 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # --------------------------------------------------------
-# 🗄️ SGAF PORTABLE - BACKUP ENGINE
+# SGAF PORTABLE - BACKUP ENGINE (unificado con .env)
 # --------------------------------------------------------
+set -euo pipefail
 
-# Cargar variables del .env si existe
-if [ -f .env ]; then
-    export $(grep -v '^#' .env | xargs)
-fi
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+# shellcheck source=lib/env_file.sh
+source "$ROOT/scripts/lib/env_file.sh"
+
+DB_CONTAINER="sgaf_db_prod"
+DB_USER="${DB_USER:-$(sgaf_env_get .env DB_USER)}"
+DB_NAME="${DB_NAME:-$(sgaf_env_get .env DB_NAME)}"
+DB_USER="${DB_USER:-sgaf_user}"
+DB_NAME="${DB_NAME:-sgaf_db}"
 
 BACKUP_DIR="./respaldos"
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-DB_CONTAINER="sgaf_db_prod"
-DB_USER=${DB_USER:-sgaf_user}
-DB_NAME=${DB_NAME:-sgaf}
-FILENAME="backup_${DB_NAME}_${TIMESTAMP}.sql"
+TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+FILENAME="backup_${DB_NAME}_${TIMESTAMP}.sql.gz"
 
-mkdir -p $BACKUP_DIR
+mkdir -p "$BACKUP_DIR"
 
-echo "⌛ Iniciando volcado de base de datos [$DB_NAME]..."
+echo "Iniciando volcado de base de datos [$DB_NAME]..."
+docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" "$DB_NAME" | gzip -9 > "${BACKUP_DIR}/${FILENAME}"
 
-# Ejecutar respaldo
-docker exec -t $DB_CONTAINER pg_dump -U $DB_USER $DB_NAME > $BACKUP_DIR/$FILENAME
-
-if [ $? -eq 0 ]; then
-    echo "✅ Volcado completado. Comprimiendo..."
-    gzip $BACKUP_DIR/$FILENAME
-    echo "📦 Respaldo listo: $BACKUP_DIR/$FILENAME.gz"
-    
-    # Rotación: Borrar respaldos de más de 30 días
-    find $BACKUP_DIR -name "*.gz" -type f -mtime +30 -delete
-    echo "🧹 Rotación completada (se eliminaron archivos antiguos)."
-else
-    echo "❌ ERROR: El respaldo falló. Verifica que Docker esté corriendo."
-    exit 1
-fi
+echo "Respaldo listo: ${BACKUP_DIR}/${FILENAME}"
+find "$BACKUP_DIR" -name "*.gz" -type f -mtime +30 -delete
+echo "Rotación completada (se eliminaron archivos > 30 días)."

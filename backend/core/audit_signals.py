@@ -42,6 +42,7 @@ SENSITIVE_FIELD_FRAGMENTS = (
     'api_key',
     'apikey',
     'private_key',
+    'codigo_reserva',
 )
 
 _ATTR_OLD = '_audit_old_snapshot'

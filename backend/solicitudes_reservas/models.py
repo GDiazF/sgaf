@@ -1,5 +1,7 @@
-from django.db import models
+from django.db import IntegrityError, models
 from django.conf import settings
+import secrets
+import string
 
 # Modelo de Recurso Reservable
 class RecursoReservable(models.Model):
@@ -23,6 +25,14 @@ class RecursoReservable(models.Model):
 
     def __str__(self):
         return f"{self.nombre} ({self.get_tipo_display()})"
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(capacidad__gt=0),
+                name='rec_capacidad_gt_0',
+            ),
+        ]
 
 
 # Modelo de Bloqueo de Horario
@@ -58,6 +68,12 @@ class BloqueoHorario(models.Model):
         indexes = [
             models.Index(fields=['fecha_inicio', 'fecha_fin'], name='bloq_fecha_ini_fin_idx'),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(hora_fin__gt=models.F('hora_inicio')),
+                name='bloq_hora_fin_gt_ini',
+            ),
+        ]
 
     def aplica_en_fecha(self, fecha):
         """Retorna True si este bloqueo aplica en la fecha dada."""
@@ -89,8 +105,8 @@ class SolicitudReserva(models.Model):
         ('FINALIZADA', 'Finalizada/Completada'),
     ]
 
-    recurso = models.ForeignKey(RecursoReservable, on_delete=models.CASCADE, related_name='solicitudes')
-    solicitante = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='reservas_solicitadas', null=True, blank=True)
+    recurso = models.ForeignKey(RecursoReservable, on_delete=models.PROTECT, related_name='solicitudes')
+    solicitante = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, related_name='reservas_solicitadas', null=True, blank=True)
     
     titulo = models.CharField(max_length=150, verbose_name="Título del Evento/Uso")
     descripcion = models.TextField(blank=True, verbose_name="Detalle de Uso")
@@ -115,22 +131,27 @@ class SolicitudReserva(models.Model):
     fecha_aprobacion = models.DateTimeField(null=True, blank=True)
     motivo_rechazo = models.TextField(blank=True, null=True)
 
-    codigo_reserva = models.CharField(max_length=10, unique=True, blank=True, null=True, verbose_name="Código de Reserva")
-    
+    codigo_reserva = models.CharField(max_length=16, unique=True, blank=True, null=True, verbose_name="Código de Reserva")
+    recordatorio_enviado_at = models.DateTimeField(null=True, blank=True, verbose_name="Recordatorio enviado")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @staticmethod
+    def _generate_code(length=10):
+        alphabet = string.ascii_uppercase + string.digits
+        return ''.join(secrets.choice(alphabet) for _ in range(length))
+
     def save(self, *args, **kwargs):
         if not self.codigo_reserva:
-            import random
-            import string
-            # Generar un código aleatorio de 6 caracteres (mayúsculas y números)
-            characters = string.ascii_uppercase + string.digits
-            while True:
-                new_code = ''.join(random.choices(characters, k=6))
-                if not SolicitudReserva.objects.filter(codigo_reserva=new_code).exists():
-                    self.codigo_reserva = new_code
-                    break
+            for _ in range(5):
+                self.codigo_reserva = self._generate_code(10)
+                try:
+                    super().save(*args, **kwargs)
+                    return
+                except IntegrityError:
+                    self.codigo_reserva = None
+            raise IntegrityError("No se pudo generar un código de reserva único tras múltiples intentos.")
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -143,6 +164,12 @@ class SolicitudReserva(models.Model):
             models.Index(fields=['estado', 'fecha_inicio'], name='res_estado_ini_idx'),
             models.Index(fields=['estado', 'fecha_fin'], name='res_estado_fin_idx'),
             models.Index(fields=['recurso', 'fecha_inicio', 'fecha_fin'], name='res_rec_ini_fin_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(fecha_fin__gt=models.F('fecha_inicio')),
+                name='res_fecha_fin_gt_ini',
+            ),
         ]
         permissions = [
             ("can_change_reserva_name", "Puede cambiar el nombre de la reserva"),

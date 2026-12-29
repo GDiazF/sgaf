@@ -218,6 +218,7 @@ def enviar_correo_maestro(
             password=cuenta.smtp_password,
             use_tls=cuenta.smtp_use_tls,
             use_ssl=cuenta.smtp_use_ssl,
+            timeout=15,
         )
 
         from_email = f"{cuenta.remitente_nombre} <{cuenta.remitente_email}>"
@@ -270,6 +271,7 @@ def enviar_correo_simple(
             password=cuenta.smtp_password,
             use_tls=cuenta.smtp_use_tls,
             use_ssl=cuenta.smtp_use_ssl,
+            timeout=15,
         )
         from_email = f'{cuenta.remitente_nombre} <{cuenta.remitente_email}>'
         msg = EmailMessage(
@@ -329,7 +331,12 @@ def migrar_configuracion_antigua():
             'proposito': 'RESERVA_SOLICITUD',
             'nombre': 'Nueva Solicitud de Reserva',
             'asunto': '📅 Tu solicitud de reserva ha sido recibida',
-            'cuerpo_html': '<h2>Solicitud de Reserva Recibida</h2><p>Hola {{ nombre }}, tu solicitud para el recurso <b>{{ recurso }}</b> el día {{ fecha }} ha sido registrada.</p>'
+            'cuerpo_html': (
+                '<h2>Solicitud de Reserva Recibida</h2>'
+                '<p>Hola {{ nombre }}, tu solicitud para el recurso <b>{{ recurso }}</b> '
+                'el día {{ fecha }} ({{ hora }}) ha sido registrada.</p>'
+                '<p>Tu código de gestión es: <b style="font-size: 18px; letter-spacing: 2px;">{{ codigo_reserva }}</b></p>'
+            )
         },
         {
             'proposito': 'RESERVA_APROBACION',

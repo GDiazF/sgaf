@@ -53,17 +53,19 @@ export default function DayView({
   }, [isCompact, dayS, stripDays])
 
   if (isCompact) {
+    const visibleEstados = new Set(['PENDIENTE', 'APROBADA', 'FINALIZADA'])
+    const activeReservas = reservas.filter((r) => visibleEstados.has(r.estado))
     const dayEvents =
       filtroRecurso === 'all'
-        ? reservas.filter((r) => toDateStr(r.fecha_inicio) === dayS)
+        ? activeReservas.filter((r) => toDateStr(r.fecha_inicio) === dayS)
         : filtroRecurso.startsWith('tipo_')
-          ? reservas.filter((r) => {
+          ? activeReservas.filter((r) => {
               if (toDateStr(r.fecha_inicio) !== dayS) return false
               const tipo = filtroRecurso.replace('tipo_', '')
               const rec = recursosFiltrados.find((x) => Number(x.id) === Number(r.recurso))
               return rec?.tipo === tipo
             })
-          : reservas.filter(
+          : activeReservas.filter(
               (r) =>
                 toDateStr(r.fecha_inicio) === dayS &&
                 Number(r.recurso) === parseInt(filtroRecurso, 10),

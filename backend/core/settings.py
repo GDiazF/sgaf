@@ -195,6 +195,10 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'core.pagination.StandardResultsSetPagination',
     'PAGE_SIZE': 50,
+    'DEFAULT_THROTTLE_RATES': {
+        'reservas_public_manage': config('THROTTLE_RESERVAS_PUBLIC_MANAGE', default='10/min'),
+        'reservas_public_create': config('THROTTLE_RESERVAS_PUBLIC_CREATE', default='15/hour'),
+    },
 }
 
 SIMPLE_JWT = {
@@ -234,6 +238,7 @@ EMAIL_HOST_USER     = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
 DEFAULT_FROM_EMAIL  = f'SGAF Portal <{EMAIL_HOST_USER}>'
 RESERVAS_ADMIN_EMAIL = config('RESERVAS_ADMIN_EMAIL', default='')
+RESERVAS_PUBLIC_EMAIL_DOMAIN = config('RESERVAS_PUBLIC_EMAIL_DOMAIN', default='slepiquique.cl')
 
 OTP_TOTP_ISSUER = 'SGAF - SLEP Iquique'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

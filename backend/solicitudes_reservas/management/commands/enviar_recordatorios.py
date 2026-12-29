@@ -14,11 +14,12 @@ class Command(BaseCommand):
         
         self.stdout.write(f"Buscando reservas para el {manana}...")
 
-        # 2. Buscar solicitudes aprobadas que inician mañana
+        # 2. Buscar solicitudes aprobadas que inician mañana sin recordatorio enviado (RES-INT-004)
         reservas_manana = SolicitudReserva.objects.filter(
             fecha_inicio__date=manana,
-            estado='APROBADA'
-        )
+            estado='APROBADA',
+            recordatorio_enviado_at__isnull=True,
+        ).select_related('recurso', 'solicitante')
 
         total = reservas_manana.count()
         self.stdout.write(f"Se encontraron {total} reservas para notificar.")
@@ -29,6 +30,8 @@ class Command(BaseCommand):
             try:
                 enviado = enviar_correo_recordatorio(reserva)
                 if enviado:
+                    reserva.recordatorio_enviado_at = timezone.now()
+                    reserva.save(update_fields=['recordatorio_enviado_at'])
                     exitos += 1
                     self.stdout.write(self.style.SUCCESS(f"Recordatorio enviado a: {reserva.solicitante or reserva.nombre_funcionario}"))
                 else:

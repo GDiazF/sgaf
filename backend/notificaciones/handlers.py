@@ -11,17 +11,18 @@ logger = logging.getLogger(__name__)
 
 
 def handler_reservas_pendientes(user):
-    """Cola en vivo: solicitudes PENDIENTE → items de campana."""
+    """Cola en vivo: solicitudes PENDIENTE vigentes → items de campana (hora local Chile)."""
     from solicitudes_reservas.models import SolicitudReserva
 
+    now = timezone.now()
     qs = (
-        SolicitudReserva.objects.filter(estado='PENDIENTE')
+        SolicitudReserva.objects.filter(estado='PENDIENTE', fecha_fin__gte=now)
         .select_related('recurso')
         .order_by('fecha_inicio')[:50]
     )
     items = []
     for res in qs:
-        start = res.fecha_inicio
+        start = timezone.localtime(res.fecha_inicio) if res.fecha_inicio else None
         date_key = start.strftime('%Y-%m-%d') if start else ''
         link = (
             f'/reservas?date={date_key}&highlight={res.id}'
@@ -29,9 +30,7 @@ def handler_reservas_pendientes(user):
             else f'/reservas?highlight={res.id}'
         )
         time_label = start.strftime('%H:%M') if start else ''
-        date_label = ''
-        if start:
-            date_label = start.strftime('%d/%m')
+        date_label = start.strftime('%d/%m') if start else ''
         desc_parts = [
             res.nombre_funcionario or 'Solicitante',
             time_label,

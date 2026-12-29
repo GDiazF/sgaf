@@ -8,6 +8,7 @@ import {
   Alert,
   Badge,
   Icon,
+  ConfirmModal,
 } from '@slep/ui'
 import { toDateStr, toTimeHm, fmtTime, fmtDateWeekday } from '../shared/dateUtils'
 import publicApi from './publicApi'
@@ -29,6 +30,7 @@ export default function PublicManageModal({
   const [success, setSuccess] = useState('')
   const [reserva, setReserva] = useState(null)
   const [editing, setEditing] = useState(false)
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
   const [editForm, setEditForm] = useState({
     titulo: '',
     fecha: '',
@@ -56,15 +58,16 @@ export default function PublicManageModal({
   const isPast = reserva?.fecha_fin ? new Date(reserva.fecha_fin) < new Date() : false
 
   const handleVerify = async () => {
-    if (code.length < 6) {
-      setError('El código debe tener 6 caracteres.')
+    const trimmed = code.trim()
+    if (trimmed.length < 6) {
+      setError('El código debe tener al menos 6 caracteres.')
       return
     }
     setLoading(true)
     setError('')
     try {
       const resp = await publicApi.post('reservas/solicitudes/public_manage/', {
-        codigo_reserva: code,
+        codigo_reserva: trimmed,
         accion: 'VIEW',
       })
       setReserva({ ...resp.data, verificado: true })
@@ -86,13 +89,17 @@ export default function PublicManageModal({
     setEditing(true)
   }
 
-  const handleDelete = async () => {
-    if (!window.confirm('¿Estás seguro de que deseas anular esta reserva?')) return
+  const handleDelete = () => {
+    setConfirmCancelOpen(true)
+  }
+
+  const confirmDelete = async () => {
+    setConfirmCancelOpen(false)
     setLoading(true)
     setError('')
     try {
       await publicApi.post('reservas/solicitudes/public_manage/', {
-        codigo_reserva: code,
+        codigo_reserva: code.trim(),
         accion: 'DELETE',
       })
       setSuccess('Tu reserva ha sido anulada correctamente.')
@@ -130,6 +137,7 @@ export default function PublicManageModal({
   const needsCode = !reserva?.verificado
 
   return (
+    <>
     <Modal
       open={open}
       onClose={onClose}
@@ -176,18 +184,18 @@ export default function PublicManageModal({
 
             <p className="field__hint">
               {reserva
-                ? 'Para gestionar esta reserva, ingresa el código de 6 caracteres que recibiste por correo.'
-                : 'Ingresa el código de 6 caracteres que recibiste en tu correo.'}
+                ? 'Para gestionar esta reserva, ingresa el código de reserva que recibiste.'
+                : 'Ingresa el código de reserva que recibiste al crear tu solicitud.'}
             </p>
 
             <Field label="Código de reserva" htmlFor="public-manage-code" className="field--full">
               <Input
                 id="public-manage-code"
                 className="public-manage-code"
-                maxLength={6}
+                maxLength={16}
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
-                placeholder="XJ82K1"
+                placeholder="XJ82K1A9B2"
                 autoComplete="one-time-code"
               />
             </Field>
@@ -327,5 +335,15 @@ export default function PublicManageModal({
         ) : null}
       </div>
     </Modal>
+    <ConfirmModal
+      open={confirmCancelOpen}
+      onClose={() => setConfirmCancelOpen(false)}
+      onConfirm={confirmDelete}
+      title="Anular reserva"
+      description="¿Estás seguro de que deseas anular esta reserva? Su estado pasará a Cancelada."
+      confirmLabel="Anular reserva"
+      danger
+    />
+    </>
   )
 }

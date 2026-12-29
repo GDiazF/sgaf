@@ -690,11 +690,23 @@ class CiberseguridadCapacitacionViewSet(viewsets.ModelViewSet):
 
 
 class HealthCheckView(APIView):
-    """Endpoint liviano de disponibilidad para frontend y healthcheck de Docker."""
+    """Endpoint liviano de disponibilidad (liveness) y readiness (?db=1) para frontend y Docker."""
     authentication_classes = []
     permission_classes = [AllowAny]
 
     def get(self, request):
+        if request.query_params.get('db') == '1':
+            from django.db import connection
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT 1')
+                    cursor.fetchone()
+            except Exception:
+                return Response(
+                    {'status': 'error', 'db': 'unavailable'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response({'status': 'ok', 'db': 'ok'}, status=status.HTTP_200_OK)
         return Response({'status': 'ok'}, status=status.HTTP_200_OK)
 
 

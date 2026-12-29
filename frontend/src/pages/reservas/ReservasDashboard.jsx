@@ -57,10 +57,13 @@ const ReservasDashboard = () => {
       user.user_permissions.includes('solicitudes_reservas.can_view_logs'))
   const canManageSettings =
     user?.is_superuser ||
+    user?.is_staff ||
     (user?.user_permissions &&
       user.user_permissions.includes('solicitudes_reservas.can_manage_settings'))
   const canManageRecursos =
     user?.is_superuser ||
+    user?.is_staff ||
+    canManageSettings ||
     (user?.user_permissions &&
       user.user_permissions.includes('solicitudes_reservas.add_recursoreservable')) ||
     (user?.user_permissions &&
@@ -85,6 +88,7 @@ const ReservasDashboard = () => {
   })
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState('')
 
   const configStart = parseInt(settings.hora_inicio.split(':')[0], 10) || DEFAULT_HOUR_START
   const configEnd = parseInt(settings.hora_fin.split(':')[0], 10) || DEFAULT_HOUR_END
@@ -222,7 +226,6 @@ const ReservasDashboard = () => {
   const fetchData = useCallback(
     async ({ silent = false, includeCatalogs = !silent, signal } = {}) => {
       const showSpin = !silent
-      const startedAt = showSpin ? Date.now() : 0
       if (showSpin) {
         setRefreshing(true)
         setLoading(true)
@@ -242,7 +245,7 @@ const ReservasDashboard = () => {
             },
             signal,
           }),
-          api.get('reservas/bloqueos/', { signal }).catch(() => ({ data: [] })),
+          api.get('reservas/bloqueos/', { params: { vigentes: 1 }, signal }).catch(() => ({ data: [] })),
         ]
 
         if (includeCatalogs) {
@@ -261,17 +264,13 @@ const ReservasDashboard = () => {
           setRecursos(rRes.data.results || rRes.data || [])
           if (tRes?.data) setSettings(tRes.data)
         }
+        setLoadError('')
       } catch (e) {
         if (e?.code === 'ERR_CANCELED') return
         console.error(e)
+        setLoadError('No se pudieron cargar las reservas. Verifica tu conexión e intenta nuevamente.')
       } finally {
         if (showSpin) {
-          // Evita cortar el giro a media vuelta cuando la API responde rápido
-          const elapsed = Date.now() - startedAt
-          const minSpinMs = 750
-          if (elapsed < minSpinMs) {
-            await new Promise((r) => setTimeout(r, minSpinMs - elapsed))
-          }
           setRefreshing(false)
           setLoading(false)
         }
@@ -289,14 +288,24 @@ const ReservasDashboard = () => {
   useEffect(() => {
     if (!historyOpen) return undefined
     const controller = new AbortController()
+    const params = {
+      paginated: 1,
+      page_size: 100,
+      ordering: historySort || '-fecha_inicio',
+    }
+    if (historyFilterRecurso !== 'all') params.recurso = historyFilterRecurso
+    if (historySearch.trim()) params.search = historySearch.trim()
+    if (!['HISTORIAL', 'ALL_RECORDS'].includes(historyFilterEstado)) {
+      params.estado = historyFilterEstado
+    }
     api
-      .get('reservas/solicitudes/', { signal: controller.signal })
+      .get('reservas/solicitudes/', { params, signal: controller.signal })
       .then((res) => setHistoryReservas(res.data.results || res.data || []))
       .catch((e) => {
         if (e?.code !== 'ERR_CANCELED') console.error(e)
       })
     return () => controller.abort()
-  }, [historyOpen])
+  }, [historyOpen, historyFilterEstado, historyFilterRecurso, historySearch, historySort])
 
   useEffect(() => {
     return () => {
@@ -565,18 +574,20 @@ const ReservasDashboard = () => {
   const handleSlotClick = (day, slotTime, recursoId) => {
     const rec = recursos.find((r) => r.id === recursoId)
     const x = rec?.dias_antelacion || 0
-    const limit = new Date()
-    limit.setHours(0, 0, 0, 0)
-    limit.setDate(limit.getDate() + x)
+    const fechaMinima = new Date()
+    fechaMinima.setHours(0, 0, 0, 0)
+    fechaMinima.setDate(fechaMinima.getDate() + x)
+    const dayStr = toDateStr(day)
 
-    if (day <= limit && !canBypass) {
+    if (dayStr < toDateStr(fechaMinima) && !canBypass) {
       setSlotBloqueadoMsg(
-        `Este recurso necesita ${x} días de antelación. Bloqueado hasta el ${addDays(limit, 1).toLocaleDateString()}.`,
+        x === 0
+          ? 'No se pueden realizar reservas para días anteriores a hoy.'
+          : `Este recurso necesita ${x} días de antelación. Disponible desde el ${fechaMinima.toLocaleDateString('es-CL')}.`,
       )
       setTimeout(() => setSlotBloqueadoMsg(''), 3000)
       return
     }
-    const dayStr = toDateStr(day)
 
     let actualSlot = slotTime || '09:00'
 
@@ -677,6 +688,8 @@ const ReservasDashboard = () => {
         await api.post(`reservas/solicitudes/${id}/aprobar/`)
       } else if (estado === 'RECHAZADA') {
         await api.post(`reservas/solicitudes/${id}/rechazar/`, { motivo })
+      } else if (estado === 'FINALIZADA') {
+        await api.post(`reservas/solicitudes/${id}/finalizar/`)
       } else {
         await api.patch(`reservas/solicitudes/${id}/`, { estado })
       }
@@ -698,7 +711,7 @@ const ReservasDashboard = () => {
 
   const handleCancelOwn = async (reserva) => {
     try {
-      await api.delete(`reservas/solicitudes/${reserva.id}/`)
+      await api.post(`reservas/solicitudes/${reserva.id}/cancelar/`)
       setDetailReserva(null)
       setDetailActionError('')
       fetchData()
@@ -1049,6 +1062,15 @@ const ReservasDashboard = () => {
           </div>
         </div>
 
+        {loadError ? (
+          <Alert variant="danger" className="calendar-slot-alert">
+            <span>{loadError}</span>{' '}
+            <Button type="button" size="sm" variant="ghost" onClick={() => fetchData({ includeCatalogs: true })}>
+              Reintentar
+            </Button>
+          </Alert>
+        ) : null}
+
         {slotBloqueadoMsg ? (
           <Alert variant="warning" className="calendar-slot-alert">
             <Icon name="lock" size={14} /> {slotBloqueadoMsg}
@@ -1073,6 +1095,7 @@ const ReservasDashboard = () => {
                 settings={settings}
                 canBypass={canBypass}
                 highlightedId={highlightedId}
+                getAntelacionDays={(r) => r?.dias_antelacion || 0}
                 getReservasForDayAndRecurso={getReservasForDayAndRecurso}
                 onSlotClick={handleSlotClick}
                 onReservaClick={setDetailReserva}
