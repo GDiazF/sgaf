@@ -59,10 +59,18 @@ def enviar_correo_nueva_solicitud(solicitud):
 
     if email_sol:
         threading.Thread(
-            target=enviar_correo_maestro,
+            target=_send_email_bg,
             args=('RESERVA_SOLICITUD', [email_sol], context),
             daemon=True,
         ).start()
+
+
+def _send_email_bg(*args):
+    from django.db import connections
+    try:
+        enviar_correo_maestro(*args)
+    finally:
+        connections.close_all()
 
 
 def enviar_correo_aprobacion(solicitud):
@@ -74,7 +82,7 @@ def enviar_correo_aprobacion(solicitud):
 
     if email_sol:
         threading.Thread(
-            target=enviar_correo_maestro,
+            target=_send_email_bg,
             args=('RESERVA_APROBACION', [email_sol], context),
             daemon=True,
         ).start()
@@ -89,7 +97,7 @@ def enviar_correo_rechazo(solicitud):
 
     if email_sol:
         threading.Thread(
-            target=enviar_correo_maestro,
+            target=_send_email_bg,
             args=('RESERVA_APROBACION', [email_sol], context),
             daemon=True,
         ).start()

@@ -11,6 +11,7 @@ import DayView from './components/DayView'
 import NuevaReservaModal from './components/NuevaReservaModal'
 import PublicManageModal from './public/PublicManageModal'
 import publicApi from './public/publicApi'
+import { useSafePolling } from '../../hooks/useSafePolling'
 import {
   RECURSO_ICON_NAMES,
   TYPE_LABELS,
@@ -107,49 +108,90 @@ export default function PublicReservas() {
   const effectiveView = isCompact ? 'day' : viewMode
   const todayStr = toDateStr(new Date())
 
-  const fetchData = useCallback(async ({ silent = false } = {}) => {
-    const showSpin = !silent
-    const startedAt = showSpin ? Date.now() : 0
-    if (showSpin) {
-      setRefreshing(true)
-      setLoading(true)
-    }
+  const currentWindowKey = `${currentDate.getFullYear()}-${currentDate.getMonth()}`
+
+  const fetchCatalogs = useCallback(async ({ signal } = {}) => {
     try {
-      const dStart = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1)
-      const dEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 4, 0)
-            const [rRes, sRes, tRes, bRes] = await Promise.all([
-                publicApi.get('reservas/recursos/'),
-        publicApi.get(
-          `reservas/solicitudes/?fecha_inicio__gte=${toDateStr(dStart)}&fecha_inicio__lte=${toDateStr(dEnd)}`,
-        ),
+      const [rRes, tRes] = await Promise.all([
+        publicApi.get('reservas/recursos/', { signal }),
         publicApi
-          .get('reservas/settings/')
+          .get('reservas/settings/', { signal })
           .catch(() => ({
             data: { hora_inicio: '07:00', hora_fin: '18:00', dias_bloqueo_antelacion: 0 },
           })),
-        publicApi.get('reservas/bloqueos/').catch(() => ({ data: [] })),
       ])
       setRecursos(rRes.data?.results || (Array.isArray(rRes.data) ? rRes.data : []))
-      setReservas(sRes.data?.results || (Array.isArray(sRes.data) ? sRes.data : []))
-      setBloqueos(bRes.data?.results || (Array.isArray(bRes.data) ? bRes.data : []))
       if (tRes.data) setSettings(tRes.data)
-        } catch (e) {
-      console.error('Error fetching public data:', e)
-    } finally {
-      if (showSpin) {
-        const elapsed = Date.now() - startedAt
-        if (elapsed < 750) await new Promise((r) => setTimeout(r, 750 - elapsed))
-        setRefreshing(false)
-        setLoading(false)
-      }
+    } catch (e) {
+      if (e?.code !== 'ERR_CANCELED') console.error('Error fetching public catalogs:', e)
     }
-  }, [currentDate])
+  }, [])
 
-    useEffect(() => {
-    fetchData()
-    const interval = setInterval(() => fetchData({ silent: true }), 30000)
-    return () => clearInterval(interval)
-  }, [fetchData])
+  const fetchData = useCallback(
+    async ({ silent = false, includeCatalogs = false, signal } = {}) => {
+      const showSpin = !silent
+      const startedAt = showSpin ? Date.now() : 0
+      if (showSpin) {
+        setRefreshing(true)
+        setLoading(true)
+      }
+      try {
+        const [yearStr, monthStr] = currentWindowKey.split('-')
+        const year = Number(yearStr)
+        const month = Number(monthStr)
+        const dStart = new Date(year, month - 1, 1)
+        const dEnd = new Date(year, month + 4, 0)
+        const requests = [
+          publicApi.get(
+            `reservas/solicitudes/?fecha_inicio__gte=${toDateStr(dStart)}&fecha_inicio__lte=${toDateStr(dEnd)}`,
+            { signal },
+          ),
+          publicApi.get('reservas/bloqueos/', { signal }).catch(() => ({ data: [] })),
+        ]
+        if (includeCatalogs) {
+          requests.push(
+            publicApi.get('reservas/recursos/', { signal }),
+            publicApi
+              .get('reservas/settings/', { signal })
+              .catch(() => ({
+                data: { hora_inicio: '07:00', hora_fin: '18:00', dias_bloqueo_antelacion: 0 },
+              })),
+          )
+        }
+        const [sRes, bRes, rRes, tRes] = await Promise.all(requests)
+        setReservas(sRes.data?.results || (Array.isArray(sRes.data) ? sRes.data : []))
+        setBloqueos(bRes.data?.results || (Array.isArray(bRes.data) ? bRes.data : []))
+        if (includeCatalogs) {
+          setRecursos(rRes.data?.results || (Array.isArray(rRes.data) ? rRes.data : []))
+          if (tRes?.data) setSettings(tRes.data)
+        }
+      } catch (e) {
+        if (e?.code === 'ERR_CANCELED') return
+        console.error('Error fetching public data:', e)
+      } finally {
+        if (showSpin) {
+          const elapsed = Date.now() - startedAt
+          if (elapsed < 750) await new Promise((r) => setTimeout(r, 750 - elapsed))
+          setRefreshing(false)
+          setLoading(false)
+        }
+      }
+    },
+    [currentWindowKey],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCatalogs({ signal: controller.signal })
+    return () => controller.abort()
+  }, [fetchCatalogs])
+
+  useSafePolling(
+    ({ signal, isPollTick }) =>
+      fetchData({ silent: isPollTick, includeCatalogs: false, signal }),
+    30000,
+    { enabled: true, deps: [currentWindowKey] },
+  )
 
   const visibleDays = useMemo(
     () => (effectiveView === 'week' ? weekDaysFrom(currentDate) : [currentDate]),

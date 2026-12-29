@@ -112,6 +112,7 @@ def puede_ver_reservas_pendientes_campana(user: User) -> bool:
 
 def _enviar_email_async(proposito, destinatarios, contexto, cuenta_smtp=None, plantilla=None):
     def _run():
+        from django.db import connections
         try:
             enviar_correo_maestro(
                 proposito,
@@ -122,6 +123,8 @@ def _enviar_email_async(proposito, destinatarios, contexto, cuenta_smtp=None, pl
             )
         except Exception:
             logger.exception('Error enviando email de notificación')
+        finally:
+            connections.close_all()
 
     threading.Thread(target=_run, daemon=True).start()
 
@@ -460,28 +463,65 @@ def usuario_en_destinatarios_tipo(user: User, modulo: str, evento: str) -> bool:
     return any(u.pk == user.pk for u in users)
 
 
-def _usuario_en_m2m_fuente(user: User, fuente) -> bool:
-    if fuente.usuarios.filter(pk=user.pk).exists():
+def _usuario_en_m2m_fuente(
+    user: User,
+    fuente,
+    *,
+    user_role_ids: set[int] | None = None,
+    user_grupo_ids: set[int] | None = None,
+) -> bool:
+    usuarios = list(fuente.usuarios.all())
+    if any(u.pk == user.pk for u in usuarios):
         return True
-    if fuente.roles.filter(user=user).exists():
-        return True
-    for grupo in fuente.grupos.all():
-        if grupo.funcionarios.filter(user=user, estado=True).exists():
+
+    roles = list(fuente.roles.all())
+    if roles:
+        if user_role_ids is None:
+            user_role_ids = set(user.groups.values_list('pk', flat=True))
+        if any(r.pk in user_role_ids for r in roles):
             return True
+
+    grupos = list(fuente.grupos.all())
+    if grupos:
+        if user_grupo_ids is None:
+            from funcionarios.models import Grupo
+            user_grupo_ids = set(
+                Grupo.objects.filter(
+                    funcionarios__user=user,
+                    funcionarios__estado=True,
+                ).values_list('pk', flat=True)
+            )
+        if any(g.pk in user_grupo_ids for g in grupos):
+            return True
+
     return False
 
 
-def usuario_puede_ver_fuente_viva(user: User, fuente) -> bool:
+def usuario_puede_ver_fuente_viva(
+    user: User,
+    fuente,
+    *,
+    user_role_ids: set[int] | None = None,
+    user_grupo_ids: set[int] | None = None,
+) -> bool:
     if not user or not user.is_authenticated or not fuente.activo:
         return False
     if user.is_superuser:
         return True
 
-    tiene_m2m = (
-        fuente.usuarios.exists() or fuente.grupos.exists() or fuente.roles.exists()
+    # Usar las colecciones ya prefetcheadas sin disparar .exists() extra
+    tiene_m2m = bool(
+        list(fuente.usuarios.all())
+        or list(fuente.grupos.all())
+        or list(fuente.roles.all())
     )
     if tiene_m2m:
-        return _usuario_en_m2m_fuente(user, fuente)
+        return _usuario_en_m2m_fuente(
+            user,
+            fuente,
+            user_role_ids=user_role_ids,
+            user_grupo_ids=user_grupo_ids,
+        )
 
     # Preferir TipoNotificacion si el propósito legado mapea a un tipo
     if fuente.proposito_operativo:
@@ -500,11 +540,32 @@ def construir_fuentes_vivas_para(user: User) -> list[dict]:
     from notificaciones.models import FuenteViva
 
     resultado = []
-    fuentes = FuenteViva.objects.filter(activo=True).prefetch_related(
-        'usuarios', 'grupos', 'roles'
+    fuentes = list(
+        FuenteViva.objects.filter(activo=True).prefetch_related(
+            'usuarios', 'grupos', 'roles'
+        )
     )
+    user_role_ids: set[int] | None = None
+    user_grupo_ids: set[int] | None = None
+    if fuentes and user and user.is_authenticated and not user.is_superuser:
+        if any(list(f.roles.all()) for f in fuentes):
+            user_role_ids = set(user.groups.values_list('pk', flat=True))
+        if any(list(f.grupos.all()) for f in fuentes):
+            from funcionarios.models import Grupo
+            user_grupo_ids = set(
+                Grupo.objects.filter(
+                    funcionarios__user=user,
+                    funcionarios__estado=True,
+                ).values_list('pk', flat=True)
+            )
+
     for fuente in fuentes:
-        if not usuario_puede_ver_fuente_viva(user, fuente):
+        if not usuario_puede_ver_fuente_viva(
+            user,
+            fuente,
+            user_role_ids=user_role_ids,
+            user_grupo_ids=user_grupo_ids,
+        ):
             continue
         handler = LIVE_HANDLERS.get(fuente.handler_key)
         if not handler:
@@ -529,7 +590,8 @@ def construir_fuentes_vivas_para(user: User) -> list[dict]:
 def ejecutar_jobs_vencidos(*, force: bool = False) -> list[str]:
     """
     Ejecuta jobs cuya hora local ya pasó hoy y aún no corrieron.
-    Retorna lista de códigos ejecutados.
+    Reclama los jobs dentro de una transacción corta y ejecuta sus handlers
+    (que pueden incluir I/O SMTP) fuera del lock de base de datos.
     """
     from django.db import transaction
     from django.utils import timezone
@@ -540,11 +602,11 @@ def ejecutar_jobs_vencidos(*, force: bool = False) -> list[str]:
     ahora = timezone.localtime()
     hoy = ahora.date()
     hora_actual = ahora.time().replace(second=0, microsecond=0)
-    corridos = []
+    pendientes: list[tuple[int, str, str]] = []
 
     with transaction.atomic():
         jobs = (
-            JobProgramado.objects.select_for_update()
+            JobProgramado.objects.select_for_update(skip_locked=True)
             .filter(activo=True)
             .order_by('hora')
         )
@@ -554,18 +616,23 @@ def ejecutar_jobs_vencidos(*, force: bool = False) -> list[str]:
                     continue
                 if hora_actual < job.hora.replace(second=0, microsecond=0):
                     continue
-            handler = JOB_HANDLERS.get(job.handler_key)
-            if not handler:
+            if job.handler_key not in JOB_HANDLERS:
                 logger.warning('Job sin handler: %s', job.handler_key)
                 continue
-            try:
-                handler()
-            except Exception:
-                logger.exception('Fallo job %s', job.codigo)
-                continue
+            pendientes.append((job.pk, job.codigo, job.handler_key))
             job.ultima_ejecucion = timezone.now()
             job.ultima_fecha_corrida = hoy
             job.save(update_fields=['ultima_ejecucion', 'ultima_fecha_corrida'])
-            corridos.append(job.codigo)
+
+    corridos = []
+    for _job_pk, codigo, handler_key in pendientes:
+        handler = JOB_HANDLERS.get(handler_key)
+        if not handler:
+            continue
+        try:
+            handler()
+            corridos.append(codigo)
+        except Exception:
+            logger.exception('Fallo job %s', codigo)
 
     return corridos

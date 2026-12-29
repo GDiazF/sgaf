@@ -26,7 +26,8 @@ from core.views import (
     ChangePasswordView, AvatarUploadView, PasswordResetRequestView, PasswordResetConfirmView,
     LinkInteresViewSet, MFATokenObtainPairView, MFAVerifyView, MFASetupView, MFASendEmailOTPView,
     SecurityConfigView, AdminMFAUserManagementView, EmailConfigurationView, AuditLogViewSet,
-    BreachReportViewSet, AceptarTerminosView, CiberseguridadPlanViewSet, CiberseguridadCapacitacionViewSet
+    BreachReportViewSet, AceptarTerminosView, CiberseguridadPlanViewSet, CiberseguridadCapacitacionViewSet,
+    HealthCheckView
 )
 
 router = DefaultRouter()
@@ -40,6 +41,7 @@ router.register(r'links-interes', LinkInteresViewSet, basename='links-interes')
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/health/', HealthCheckView.as_view(), name='api-health'),
     path('api/token/', MFATokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/verify-mfa/', MFAVerifyView.as_view(), name='token_verify_mfa'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),

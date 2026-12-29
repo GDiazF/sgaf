@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   AppShell,
@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { usePermission } from '../hooks/usePermission'
 import api from '../api'
+import { useSafePolling } from '../hooks/useSafePolling'
 import UserProfileModal from './auth/UserProfileModal'
 import AboutModal from './common/AboutModal'
 import { APP_VERSION } from '../version'
@@ -91,35 +92,31 @@ const Layout = () => {
     if (location.state?.setup_mfa) setIsProfileModalOpen(true)
   }, [location.state])
 
-    useEffect(() => {
-    if (!user) return undefined
-    let cancelled = false
-
-    const fetchLive = async () => {
-      try {
-        const res = await api.get('notificaciones/fuentes-vivas/')
-        if (!cancelled) setLiveFuentes(res.data.fuentes || [])
-      } catch {
-        if (!cancelled) setLiveFuentes([])
-      }
+  const fetchLiveFuentes = useCallback(async ({ signal } = {}) => {
+    try {
+      const res = await api.get('notificaciones/fuentes-vivas/', { signal })
+      setLiveFuentes(res.data.fuentes || [])
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED') return
+      setLiveFuentes([])
     }
+  }, [])
 
-    fetchLive()
-    const interval = setInterval(fetchLive, 30000)
-    window.addEventListener('refresh-notifications', fetchLive)
-    return () => {
-      cancelled = true
-      clearInterval(interval)
-      window.removeEventListener('refresh-notifications', fetchLive)
-    }
-  }, [user])
+  useSafePolling(fetchLiveFuentes, 30000, { enabled: Boolean(user), deps: [user] })
 
-     useEffect(() => {
+  useEffect(() => {
     if (!user) return undefined
-    const fetchNotifications = async () => {
+    const onRefresh = () => fetchLiveFuentes()
+    window.addEventListener('refresh-notifications', onRefresh)
+    return () => window.removeEventListener('refresh-notifications', onRefresh)
+  }, [user, fetchLiveFuentes])
+
+  const fetchNotifications = useCallback(
+    async ({ signal } = {}) => {
       try {
         const res = await api.get('notificaciones/', {
           params: { page_size: 20, ordering: '-fecha_creacion' },
+          signal,
         })
         let fetched = res.data.results || res.data || []
         // Notificaciones FIRMA no se auto-marcan al visitar /firma (persisten hasta firmar/rechazar)
@@ -139,30 +136,33 @@ const Layout = () => {
       } catch {
         /* ignore */
       }
-    }
-    fetchNotifications()
-    const interval = setInterval(fetchNotifications, 30000)
+    },
+    [location.pathname],
+  )
+
+  useSafePolling(fetchNotifications, 30000, {
+    enabled: Boolean(user),
+    deps: [user, location.pathname],
+  })
+
+  useEffect(() => {
+    if (!user) return undefined
     const onRefresh = () => fetchNotifications()
     window.addEventListener('refresh-notifications', onRefresh)
-    return () => {
-      clearInterval(interval)
-      window.removeEventListener('refresh-notifications', onRefresh)
-    }
-  }, [user, location.pathname])
+    return () => window.removeEventListener('refresh-notifications', onRefresh)
+  }, [user, fetchNotifications])
 
-    useEffect(() => {
-        const checkStatus = async () => {
-            try {
-        await api.get('establecimientos/', { params: { limit: 1 }, timeout: 5000 })
-        setIsOnline(true)
-            } catch (error) {
-        setIsOnline(Boolean(error.response))
-      }
+  const checkStatus = useCallback(async ({ signal } = {}) => {
+    try {
+      await api.get('health/', { timeout: 5000, signal })
+      setIsOnline(true)
+    } catch (error) {
+      if (error?.code === 'ERR_CANCELED') return
+      setIsOnline(Boolean(error.response))
     }
-    checkStatus()
-    const interval = setInterval(checkStatus, 30000)
-    return () => clearInterval(interval)
   }, [])
+
+  useSafePolling(checkStatus, 30000, { enabled: true })
 
   useEffect(() => {
     const onClick = (event) => {

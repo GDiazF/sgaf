@@ -98,6 +98,9 @@ class Notificacion(models.Model):
         verbose_name = 'Notificación'
         verbose_name_plural = 'Notificaciones'
         ordering = ['-fecha_creacion']
+        indexes = [
+            models.Index(fields=['usuario', 'leida', '-fecha_creacion'], name='notif_usr_leida_fec_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['usuario', 'dedupe_key'],

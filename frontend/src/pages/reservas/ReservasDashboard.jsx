@@ -8,6 +8,7 @@ import {
   Alert,
 } from '@slep/ui'
 import api from '../../api'
+import { useSafePolling } from '../../hooks/useSafePolling'
 import { useAuth } from '../../context/AuthContext'
 import {
   DEFAULT_HOUR_START,
@@ -163,10 +164,13 @@ const ReservasDashboard = () => {
   const location = useLocation()
   const navigate = useNavigate()
 
+  const [historyReservas, setHistoryReservas] = useState(null)
   const scrollRef = useRef(null)
   const headerScrollRef = useRef(null)
   const weekScrollRef = useRef(null)
   const processedSearch = useRef('')
+  const appliedDateSearch = useRef('')
+  const highlightTimersRef = useRef([])
 
   // Compact = tablet/móvil ≤1023 (mismo criterio que el showcase OpenDesign)
   const [isCompact, setIsCompact] = useState(
@@ -197,53 +201,118 @@ const ReservasDashboard = () => {
     }
   }, [])
 
-  const fetchData = async ({ silent = false } = {}) => {
-    const showSpin = !silent
-    const startedAt = showSpin ? Date.now() : 0
-    if (showSpin) {
-      setRefreshing(true)
-      setLoading(true)
-    }
+  const currentWindowKey = `${currentDate.getFullYear()}-${currentDate.getMonth()}`
+
+  const fetchCatalogs = useCallback(async ({ signal } = {}) => {
     try {
-      const [rRes, sRes, tRes] = await Promise.all([
-        api.get('reservas/recursos/'),
-        api.get('reservas/solicitudes/'),
-        api.get('reservas/settings/').catch(() => ({
+      const [rRes, tRes] = await Promise.all([
+        api.get('reservas/recursos/', { signal }),
+        api.get('reservas/settings/', { signal }).catch(() => ({
           data: { hora_inicio: '07:00', hora_fin: '18:00' },
         })),
       ])
       setRecursos(rRes.data.results || rRes.data || [])
-      setReservas(sRes.data.results || sRes.data || [])
       if (tRes.data) setSettings(tRes.data)
     } catch (e) {
+      if (e?.code === 'ERR_CANCELED') return
       console.error(e)
-    } finally {
+    }
+  }, [])
+
+  const fetchData = useCallback(
+    async ({ silent = false, includeCatalogs = !silent, signal } = {}) => {
+      const showSpin = !silent
+      const startedAt = showSpin ? Date.now() : 0
       if (showSpin) {
-        // Evita cortar el giro a media vuelta cuando la API responde rápido
-        const elapsed = Date.now() - startedAt
-        const minSpinMs = 750
-        if (elapsed < minSpinMs) {
-          await new Promise((r) => setTimeout(r, minSpinMs - elapsed))
-        }
-        setRefreshing(false)
-        setLoading(false)
+        setRefreshing(true)
+        setLoading(true)
       }
+      try {
+        const [yearStr, monthStr] = currentWindowKey.split('-')
+        const year = Number(yearStr)
+        const month = Number(monthStr)
+        const dStart = new Date(year, month - 1, 1)
+        const dEnd = new Date(year, month + 2, 0)
+
+        const requests = [
+          api.get('reservas/solicitudes/', {
+            params: {
+              fecha_inicio__gte: toDateStr(dStart),
+              fecha_inicio__lte: toDateStr(dEnd),
+            },
+            signal,
+          }),
+          api.get('reservas/bloqueos/', { signal }).catch(() => ({ data: [] })),
+        ]
+
+        if (includeCatalogs) {
+          requests.push(
+            api.get('reservas/recursos/', { signal }),
+            api.get('reservas/settings/', { signal }).catch(() => ({
+              data: { hora_inicio: '07:00', hora_fin: '18:00' },
+            })),
+          )
+        }
+
+        const [sRes, bRes, rRes, tRes] = await Promise.all(requests)
+        setReservas(sRes.data.results || sRes.data || [])
+        setBloqueos(bRes.data?.results || bRes.data || [])
+        if (includeCatalogs) {
+          setRecursos(rRes.data.results || rRes.data || [])
+          if (tRes?.data) setSettings(tRes.data)
+        }
+      } catch (e) {
+        if (e?.code === 'ERR_CANCELED') return
+        console.error(e)
+      } finally {
+        if (showSpin) {
+          // Evita cortar el giro a media vuelta cuando la API responde rápido
+          const elapsed = Date.now() - startedAt
+          const minSpinMs = 750
+          if (elapsed < minSpinMs) {
+            await new Promise((r) => setTimeout(r, minSpinMs - elapsed))
+          }
+          setRefreshing(false)
+          setLoading(false)
+        }
+      }
+    },
+    [currentWindowKey],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCatalogs({ signal: controller.signal })
+    return () => controller.abort()
+  }, [fetchCatalogs])
+
+  useEffect(() => {
+    if (!historyOpen) return undefined
+    const controller = new AbortController()
+    api
+      .get('reservas/solicitudes/', { signal: controller.signal })
+      .then((res) => setHistoryReservas(res.data.results || res.data || []))
+      .catch((e) => {
+        if (e?.code !== 'ERR_CANCELED') console.error(e)
+      })
+    return () => controller.abort()
+  }, [historyOpen])
+
+  useEffect(() => {
+    return () => {
+      highlightTimersRef.current.forEach((id) => clearTimeout(id))
+      highlightTimersRef.current = []
     }
-    try {
-      const bRes = await api.get('reservas/bloqueos/')
-      setBloqueos(bRes.data.results || bRes.data || [])
-    } catch (e) {
-      console.warn('Bloqueos no disponibles:', e)
-    }
-  }
+  }, [])
 
   const todayStr = toDateStr(new Date())
 
-  useEffect(() => {
-    fetchData()
-    const interval = setInterval(() => fetchData({ silent: true }), 30000)
-    return () => clearInterval(interval)
-  }, [currentDate, viewMode, filtroRecurso])
+  useSafePolling(
+    ({ signal, isPollTick }) =>
+      fetchData({ silent: isPollTick, includeCatalogs: false, signal }),
+    30000,
+    { enabled: true, deps: [currentWindowKey] },
+  )
 
   useEffect(() => {
     if (!loading && scrollRef.current) {
@@ -281,15 +350,18 @@ const ReservasDashboard = () => {
 
     if (!dateParam && !highlightParam) {
       processedSearch.current = ''
+      appliedDateSearch.current = ''
       return
     }
 
     if (location.search === processedSearch.current && processedSearch.current !== '') return
 
-    if (dateParam) {
+    // Aplicar ?date= una sola vez por location.search (evita bucle infinito de renders)
+    if (dateParam && appliedDateSearch.current !== location.search) {
+      appliedDateSearch.current = location.search
       const newDate = new Date(`${dateParam}T12:00:00`)
       if (!isNaN(newDate.getTime())) {
-        setCurrentDate(newDate)
+        setCurrentDate((prev) => (toDateStr(prev) === dateParam ? prev : newDate))
       }
       // PC: semana · móvil/tablet: día (como el deep-link histórico)
       if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches) {
@@ -299,14 +371,19 @@ const ReservasDashboard = () => {
       }
     }
 
-    if (highlightParam && !loading && reservas.length > 0) {
+    if (highlightParam) {
+      if (loading) return
+
       const id = parseInt(highlightParam, 10)
       const reserva = reservas.find((r) => Number(r.id) === Number(id))
 
       if (reserva) {
         if (!dateParam && reserva.fecha_inicio) {
           const d = new Date(reserva.fecha_inicio)
-          if (!isNaN(d.getTime())) setCurrentDate(d)
+          if (!isNaN(d.getTime())) {
+            const targetDateStr = toDateStr(d)
+            setCurrentDate((prev) => (toDateStr(prev) === targetDateStr ? prev : d))
+          }
         }
         if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches) {
           setViewMode('day')
@@ -317,15 +394,18 @@ const ReservasDashboard = () => {
         setHighlightedId(id)
         processedSearch.current = location.search
 
-        setTimeout(() => {
+        const t1 = setTimeout(() => {
           const el = document.getElementById(`reserva-${id}`)
           if (el) {
             el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' })
           }
-          setTimeout(() => setHighlightedId(null), 4000)
+          const t2 = setTimeout(() => setHighlightedId(null), 4000)
+          highlightTimersRef.current.push(t2)
         }, 500)
+        highlightTimersRef.current.push(t1)
         clearDeepLinkParams()
-      } else if (!loading) {
+      } else {
+        // Si ya terminó de cargar y la reserva no existe (o la lista está vacía), limpiar y salir
         processedSearch.current = location.search
         clearDeepLinkParams()
       }
@@ -337,7 +417,7 @@ const ReservasDashboard = () => {
       processedSearch.current = location.search
       clearDeepLinkParams()
     }
-  }, [location.search, loading, reservas, currentDate, clearDeepLinkParams])
+  }, [location.search, loading, reservas, clearDeepLinkParams])
 
   useEffect(() => {
     if (!modalOpen || !formData.fecha) return
@@ -1112,7 +1192,7 @@ const ReservasDashboard = () => {
       <HistorialDrawer
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
-        reservas={reservas}
+        reservas={historyReservas || reservas}
         recursos={recursos}
         historySearch={historySearch}
         setHistorySearch={setHistorySearch}

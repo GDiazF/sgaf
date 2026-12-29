@@ -6,7 +6,11 @@ const BASE_URL = (import.meta.env.DEV ? import.meta.env.VITE_API_URL : null) || 
 const api = axios.create({
     baseURL: BASE_URL,
     withCredentials: true,
+    timeout: 30000,
 });
+
+// Single-flight lock para evitar ráfagas simultáneas a /api/token/refresh/ ante múltiples 401
+let refreshPromise = null;
 
 // Helpers para Cookies (Sincronizados con AuthContext)
 const getSessionCookie = (name) => {
@@ -45,23 +49,42 @@ api.interceptors.request.use(
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
+        if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
+            return Promise.reject(error);
+        }
+
         const originalRequest = error.config;
+        if (!originalRequest) {
+            return Promise.reject(error);
+        }
 
         // Si el error es 401 y NO es una ruta de autenticación/mfa y no hemos intentado refrescar
-        const isAuthPath = originalRequest.url.includes('token/') || originalRequest.url.includes('mfa/');
+        const isAuthPath =
+            originalRequest.url?.includes('token/') || originalRequest.url?.includes('mfa/');
         if (error.response?.status === 401 && !isAuthPath && !originalRequest._retry) {
             originalRequest._retry = true;
             try {
-                const refreshToken = getSessionCookie('refresh_token');
-                if (!refreshToken) throw new Error('No refresh token');
+                if (!refreshPromise) {
+                    const refreshToken = getSessionCookie('refresh_token');
+                    if (!refreshToken) throw new Error('No refresh token');
 
-                const response = await axios.post(`${BASE_URL.replace('/api/', '')}/api/token/refresh/`, {
-                    refresh: refreshToken,
-                });
+                    refreshPromise = axios
+                        .post(
+                            `${BASE_URL.replace('/api/', '')}/api/token/refresh/`,
+                            { refresh: refreshToken },
+                            { timeout: 15000 }
+                        )
+                        .then((response) => {
+                            const { access } = response.data;
+                            setSessionCookie('access_token', access);
+                            return access;
+                        })
+                        .finally(() => {
+                            refreshPromise = null;
+                        });
+                }
 
-                const { access } = response.data;
-                setSessionCookie('access_token', access);
-
+                const access = await refreshPromise;
                 originalRequest.headers.Authorization = `Bearer ${access}`;
                 return api(originalRequest);
             } catch (refreshError) {

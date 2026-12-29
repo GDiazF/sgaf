@@ -13,25 +13,31 @@ from vehiculos.models import VehiculoDocumento
 logger = logging.getLogger(__name__)
 
 @receiver(post_save, sender=RegistroPago)
-def compress_pago_comprobante(sender, instance, created, **kwargs):
-    if instance.comprobante:
-        try:
-            success = compress_pdf(instance.comprobante.path)
-            if success:
-                logger.info(f"Auto-compression successful for Pago Comprobante: {instance.id}")
-        except Exception as e:
-            logger.error(f"Error in auto-compression for Pago Comprobante {instance.id}: {str(e)}")
+def compress_pago_comprobante(sender, instance, created, update_fields=None, **kwargs):
+    if not instance.comprobante:
+        return
+    if not created and update_fields is not None and 'comprobante' not in update_fields:
+        return
+    try:
+        success = compress_pdf(instance.comprobante.path)
+        if success:
+            logger.info(f"Auto-compression successful for Pago Comprobante: {instance.id}")
+    except Exception as e:
+        logger.error(f"Error in auto-compression for Pago Comprobante {instance.id}: {str(e)}")
 
 @receiver(post_save, sender=RecepcionConforme)
-def compress_rc_document(sender, instance, created, **kwargs):
+def compress_rc_document(sender, instance, created, update_fields=None, **kwargs):
     # We check for archivo_escaneado (since EMITIDA status doesn't have it initially)
-    if instance.archivo_escaneado:
-        try:
-            success = compress_pdf(instance.archivo_escaneado.path)
-            if success:
-                logger.info(f"Auto-compression successful for RC Doc: {instance.id}")
-        except Exception as e:
-            logger.error(f"Error in auto-compression for RC Doc {instance.id}: {str(e)}")
+    if not instance.archivo_escaneado:
+        return
+    if not created and update_fields is not None and 'archivo_escaneado' not in update_fields:
+        return
+    try:
+        success = compress_pdf(instance.archivo_escaneado.path)
+        if success:
+            logger.info(f"Auto-compression successful for RC Doc: {instance.id}")
+    except Exception as e:
+        logger.error(f"Error in auto-compression for RC Doc {instance.id}: {str(e)}")
 
 @receiver(post_save, sender=DocumentoContrato)
 def compress_contrato_document(sender, instance, created, **kwargs):

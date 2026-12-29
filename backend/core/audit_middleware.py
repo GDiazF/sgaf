@@ -14,11 +14,16 @@ class AuditRequestMiddleware(MiddlewareMixin):
     """
     def process_request(self, request):
         set_current_request(request)
-        
+
         user = getattr(request, 'user', None)
-        
-        # Si el usuario es anónimo, intentar autenticación JWT para endpoints de la API
-        if not user or isinstance(user, AnonymousUser):
+
+        # Solo autenticar JWT en el middleware para métodos de escritura que pueden
+        # disparar signals de auditoría; en GET/HEAD/OPTIONS evita duplicar el decode
+        # y la consulta a auth_user que DRF ya ejecuta en APIView.initial().
+        if (
+            request.method not in ('GET', 'HEAD', 'OPTIONS')
+            and (not user or isinstance(user, AnonymousUser))
+        ):
             try:
                 auth = JWTAuthentication().authenticate(request)
                 if auth:
@@ -26,7 +31,7 @@ class AuditRequestMiddleware(MiddlewareMixin):
                     request.user = user
             except Exception:
                 pass
-                
+
         if user and not isinstance(user, AnonymousUser):
             set_current_user(user)
         else:

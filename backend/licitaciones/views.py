@@ -449,7 +449,13 @@ class VisorLicitacionesView(GenericAPIView):
                                 }
                             )
                         except: pass
-                threading.Thread(target=persist_results, args=(all_basic_results,), daemon=True).start()
+                def _persist_results_safe(items):
+                    from django.db import connections
+                    try:
+                        persist_results(items)
+                    finally:
+                        connections.close_all()
+                threading.Thread(target=_persist_results_safe, args=(all_basic_results,), daemon=True).start()
 
                 return Response({
                     'resultados': final,

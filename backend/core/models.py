@@ -287,6 +287,10 @@ class AuditLog(models.Model):
         verbose_name = "Registro de Auditoría"
         verbose_name_plural = "Registros de Auditoría"
         ordering = ['-timestamp']
+        indexes = [
+            models.Index(fields=['-timestamp'], name='auditlog_ts_desc_idx'),
+            models.Index(fields=['model_name', '-timestamp'], name='auditlog_model_ts_idx'),
+        ]
 
     def __str__(self):
         actor = self.user.username if self.user else "Sistema"

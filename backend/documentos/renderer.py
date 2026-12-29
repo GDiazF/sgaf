@@ -1469,7 +1469,7 @@ _STRETCH_LOGOS_BEFORE_PDF = """
 # Un solo hilo posee Playwright: el sync API no admite varios hilos ni un event loop async.
 # Con Gunicorn sync (N workers) cada proceso puede tener su propio Chromium; se cierra
 # tras idle para no dejar ~100–200 MB de RAM por worker cuando nadie genera PDFs.
-_PDF_BROWSER_IDLE_SECONDS = 300  # 5 minutos
+_PDF_BROWSER_IDLE_SECONDS = 120  # 2 minutos
 
 _pdf_executor = concurrent.futures.ThreadPoolExecutor(
     max_workers=1,
@@ -1507,16 +1507,28 @@ def _close_browser_only():
         _pw_browser = None
 
 
+def _close_browser_and_runtime():
+    """Cierra Chromium y detiene el driver Node.js de Playwright en el hilo propietario."""
+    global _pw_runtime
+    _close_browser_only()
+    if _pw_runtime is not None:
+        try:
+            _pw_runtime.stop()
+        except Exception:
+            pass
+        _pw_runtime = None
+
+
 def _idle_close_browser():
-    """Cierra Chromium si nadie lo usó en el periodo idle (libera RAM del worker)."""
+    """Cierra Chromium y el driver de Playwright si nadie lo usó en el periodo idle."""
     def _job():
         global _pw_last_used
         with _pw_lock:
-            if _pw_browser is None:
+            if _pw_browser is None and _pw_runtime is None:
                 return
             idle_for = time.monotonic() - _pw_last_used
             if idle_for >= _PDF_BROWSER_IDLE_SECONDS - 1:
-                _close_browser_only()
+                _close_browser_and_runtime()
 
     try:
         _pdf_executor.submit(_job).result(timeout=30)
@@ -1563,16 +1575,17 @@ def _get_shared_browser():
 
 
 def _shutdown_shared_browser():
-    global _pw_runtime, _pw_browser
     _cancel_idle_timer()
-    with _pw_lock:
-        _close_browser_only()
-        if _pw_runtime is not None:
-            try:
-                _pw_runtime.stop()
-            except Exception:
-                pass
-            _pw_runtime = None
+
+    def _job():
+        with _pw_lock:
+            _close_browser_and_runtime()
+
+    try:
+        _pdf_executor.submit(_job).result(timeout=10)
+    except Exception:
+        with _pw_lock:
+            _close_browser_and_runtime()
 
 
 atexit.register(_shutdown_shared_browser)
@@ -1594,7 +1607,11 @@ def _render_pdf_on_worker(
         browser = _get_shared_browser()
         page = browser.new_page()
         try:
-            page.set_content(html, wait_until='networkidle')
+            page.set_content(html, wait_until='load', timeout=30000)
+            try:
+                page.evaluate("() => (document.fonts ? document.fonts.ready : Promise.resolve())")
+            except Exception:
+                pass
             page.emulate_media(media='print')
             page.evaluate(_STRETCH_LOGOS_BEFORE_PDF)
             return page.pdf(
@@ -1714,17 +1731,11 @@ def render_pdf_bytes(plantilla, context):
         footer_template,
     )
     try:
-        return future.result(timeout=90)
+        return future.result(timeout=55)
     except Exception:
         def _reset():
-            global _pw_browser
             with _pw_lock:
-                if _pw_browser is not None:
-                    try:
-                        _pw_browser.close()
-                    except Exception:
-                        pass
-                    _pw_browser = None
+                _close_browser_and_runtime()
         try:
             _pdf_executor.submit(_reset).result(timeout=10)
         except Exception:

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import api from '../../api'
+import { useSafePolling } from '../../hooks/useSafePolling'
 import { useAuth } from '../../context/AuthContext'
 import { StatusBadge, PriorityBadge } from './ticketBadges'
 import {
@@ -43,10 +44,10 @@ const TicketDetail = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
 
-  const fetchTicket = async (silent = false) => {
+  const fetchTicket = async (silent = false, signal) => {
     if (!silent) setLoading(true)
     try {
-      const res = await api.get(`tickets/tickets/${id}/`)
+      const res = await api.get(`tickets/tickets/${id}/`, { signal })
       setTicket(res.data)
       const sortedMessages = (res.data.mensajes || []).sort(
         (a, b) => new Date(a.fecha) - new Date(b.fecha),
@@ -54,6 +55,7 @@ const TicketDetail = () => {
       setMessages(sortedMessages)
       api.post(`tickets/tickets/${id}/registrar_presencia/`).catch(() => {})
     } catch (error) {
+      if (error?.code === 'ERR_CANCELED') return
       console.error('Error fetching ticket:', error)
       if (!silent) setTicket(null)
     } finally {
@@ -61,12 +63,11 @@ const TicketDetail = () => {
     }
   }
 
-  useEffect(() => {
-    fetchTicket()
-    const interval = setInterval(() => fetchTicket(true), 5000)
-    return () => clearInterval(interval)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+  useSafePolling(
+    ({ signal, isPollTick }) => fetchTicket(isPollTick, signal),
+    10000,
+    { enabled: Boolean(id), deps: [id] },
+  )
 
   useEffect(() => {
     scrollToBottom()

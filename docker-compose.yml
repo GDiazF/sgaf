@@ -1,8 +1,30 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
     container_name: sgaf_db_prod
     restart: unless-stopped
+    mem_limit: 1024m
+    logging: *default-logging
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=512MB"
+      - "-c"
+      - "effective_cache_size=1536MB"
+      - "-c"
+      - "work_mem=8MB"
+      - "-c"
+      - "maintenance_work_mem=64MB"
+      - "-c"
+      - "log_min_duration_statement=500"
+      - "-c"
+      - "log_lock_waits=on"
     environment:
       POSTGRES_DB: ${DB_NAME:-sgaf}
       POSTGRES_USER: ${DB_USER:-sgaf_user}
@@ -21,6 +43,8 @@ services:
       dockerfile: Dockerfile
     container_name: sgaf_firma_dep
     restart: unless-stopped
+    mem_limit: 384m
+    logging: *default-logging
     # Un solo .env en la raíz (mismo que backend). No hace falta services/firma-dep/.env en el servidor.
     env_file: .env
     environment:
@@ -48,11 +72,13 @@ services:
       - "4010"
 
   backend:
-    build: 
+    build:
       context: ./backend
       dockerfile: ../docker/backend.Dockerfile
     container_name: sgaf_backend_prod
     restart: unless-stopped
+    mem_limit: 1536m
+    logging: *default-logging
     env_file: .env
     environment:
       FIRMA_DEP_URL: http://firma-dep:4010/api/v1
@@ -62,6 +88,18 @@ services:
       - ./backend:/app
       - ./media:/app/media
       - ./staticfiles:/app/staticfiles
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
     depends_on:
       db:
         condition: service_healthy
@@ -74,14 +112,20 @@ services:
       dockerfile: docker/frontend.Dockerfile
     container_name: sgaf_frontend_prod
     restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
     ports:
       - "${FRONTEND_PORT:-80}:80"
     volumes:
       - ./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./media:/app/media:ro
       - ./staticfiles:/app/staticfiles:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     depends_on:
-      - backend
-
-volumes:
-  postgres_data:
+      backend:
+        condition: service_healthy

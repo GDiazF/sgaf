@@ -13,7 +13,7 @@ class TipoEstablecimientoViewSet(viewsets.ModelViewSet):
     ordering_fields = ['nombre']
 
 class EstablecimientoViewSet(viewsets.ModelViewSet):
-    queryset = Establecimiento.objects.all()
+    queryset = Establecimiento.objects.select_related('tipo').prefetch_related('telefonos').all()
     serializer_class = EstablecimientoSerializer
     pagination_class = LargeResultsSetPagination
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]

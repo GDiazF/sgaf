@@ -55,9 +55,11 @@ if [[ "$BACKUP" == true ]]; then
     DB_NAME_VAL="$(sgaf_env_get .env DB_NAME)"
     DB_USER_VAL="${DB_USER_VAL:-sgaf_user}"
     DB_NAME_VAL="${DB_NAME_VAL:-sgaf_db}"
-    docker exec sgaf_db_prod pg_dump -U "$DB_USER_VAL" "$DB_NAME_VAL" \
-      > "$HOME/sgaf_backups/respaldo_${STAMP}.sql"
-    echo "    Guardado: $HOME/sgaf_backups/respaldo_${STAMP}.sql"
+    docker exec sgaf_db_prod pg_dump -U "$DB_USER_VAL" "$DB_NAME_VAL" | gzip -9 \
+      > "$HOME/sgaf_backups/respaldo_${STAMP}.sql.gz"
+    echo "    Guardado: $HOME/sgaf_backups/respaldo_${STAMP}.sql.gz"
+    # Retener los últimos 7 respaldos para evitar llenar el disco
+    ls -1t "$HOME/sgaf_backups"/respaldo_*.sql* 2>/dev/null | tail -n +8 | xargs -r rm -f
   else
     echo "    Contenedor sgaf_db_prod no está corriendo — omitiendo respaldo." >&2
   fi
@@ -78,6 +80,7 @@ if [[ "$QUICK" == true ]]; then
   docker compose up -d
 else
   docker compose up -d --build
+  docker image prune -f >/dev/null 2>&1 || true
 fi
 
 echo ">>> Esperando backend..."

@@ -16,7 +16,6 @@ RUN apt-get update && apt-get install -y \
 # Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install gunicorn dj-database-url python-decouple
 RUN playwright install-deps chromium && playwright install chromium
 
 # Copy code
@@ -25,4 +24,4 @@ COPY . .
 # Execution script
 RUN chmod +x manage.py
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120", "core.wsgi:application"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--worker-class", "gthread", "--workers", "2", "--threads", "4", "--timeout", "120", "--graceful-timeout", "30", "--keep-alive", "5", "--max-requests", "1000", "--max-requests-jitter", "100", "--access-logfile", "-", "--error-logfile", "-", "--access-logformat", "%(h)s %(l)s %(u)s %(t)s \"%(r)s\" %(s)s %(b)s %(L)ss", "core.wsgi:application"]

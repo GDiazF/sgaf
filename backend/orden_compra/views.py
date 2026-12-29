@@ -332,7 +332,13 @@ class VisorOCView(GenericAPIView):
                             )
                         except: pass
 
-                threading.Thread(target=persist_final_results_bg, args=(final_results,), daemon=True).start()
+                def _persist_final_results_safe(items):
+                    from django.db import connections
+                    try:
+                        persist_final_results_bg(items)
+                    finally:
+                        connections.close_all()
+                threading.Thread(target=_persist_final_results_safe, args=(final_results,), daemon=True).start()
 
                 # Sort results by date descending if possible
                 try:

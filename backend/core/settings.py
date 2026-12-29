@@ -155,6 +155,12 @@ if DB_NAME:
             'PASSWORD': config('DB_PASSWORD'),
             'HOST': config('DB_HOST', default='db'),
             'PORT': config('DB_PORT', default='5432'),
+            'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {
+                'connect_timeout': 5,
+                'options': f"-c statement_timeout={config('DB_STATEMENT_TIMEOUT_MS', default=30000, cast=int)}",
+            },
         }
     }
 else:
@@ -232,9 +238,41 @@ RESERVAS_ADMIN_EMAIL = config('RESERVAS_ADMIN_EMAIL', default='')
 OTP_TOTP_ISSUER = 'SGAF - SLEP Iquique'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Límites de subida aumentados para procesamiento de múltiples PDFs
+# Límites de subida: 200MB permitidos en disco temporal, máx 5MB en RAM por archivo
 DATA_UPLOAD_MAX_MEMORY_SIZE = 209715200  # 200MB
-FILE_UPLOAD_MAX_MEMORY_SIZE = 209715200  # 200MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5242880    # 5MB (archivos mayores usan archivo temporal)
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '%(asctime)s [%(levelname)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': config('DJANGO_LOG_LEVEL', default='WARNING'),
+    },
+    'loggers': {
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'django.db.backends': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+    },
+}
 
 # ────────────────────────────────────────────────────────────
 # FIRMA-DEP (sidecar NestJS) — credenciales FirmaGob viven allí

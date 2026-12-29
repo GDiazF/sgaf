@@ -55,6 +55,9 @@ class BloqueoHorario(models.Model):
 
     class Meta:
         ordering = ['fecha_inicio', 'hora_inicio']
+        indexes = [
+            models.Index(fields=['fecha_inicio', 'fecha_fin'], name='bloq_fecha_ini_fin_idx'),
+        ]
 
     def aplica_en_fecha(self, fecha):
         """Retorna True si este bloqueo aplica en la fecha dada."""
@@ -135,6 +138,12 @@ class SolicitudReserva(models.Model):
 
     class Meta:
         ordering = ['-fecha_inicio']
+        indexes = [
+            models.Index(fields=['-fecha_inicio'], name='res_fecha_ini_desc_idx'),
+            models.Index(fields=['estado', 'fecha_inicio'], name='res_estado_ini_idx'),
+            models.Index(fields=['estado', 'fecha_fin'], name='res_estado_fin_idx'),
+            models.Index(fields=['recurso', 'fecha_inicio', 'fecha_fin'], name='res_rec_ini_fin_idx'),
+        ]
         permissions = [
             ("can_change_reserva_name", "Puede cambiar el nombre de la reserva"),
             ("can_bypass_antelacion", "Puede saltar bloqueo de antelación"),

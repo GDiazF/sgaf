@@ -63,22 +63,21 @@ class SolicitudReservaViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        
-        # ─ LIMPIEZA: Eliminar físicamente las reservas PENDIENTES expiradas ─
-        SolicitudReserva.objects.filter(estado='PENDIENTE', fecha_fin__lt=timezone.now()).delete()
+        now = timezone.now()
+
+        # Excluir pendientes expiradas en lectura sin ejecutar DELETE en GET
+        # (la purga física la realiza el comando cleanup_reservas).
+        qs = (
+            SolicitudReserva.objects.select_related('recurso', 'solicitante', 'aprobado_por')
+            .exclude(estado='PENDIENTE', fecha_fin__lt=now)
+        )
 
         # Para usuarios públicos (anónimos), limitamos el historial a 30 días atrás
-        # Esto reduce el tiempo de carga del portal público si hay miles de registros.
         if not user.is_authenticated:
-            limit_past = timezone.now() - timezone.timedelta(days=30)
-            return SolicitudReserva.objects.filter(fecha_inicio__gte=limit_past).order_by('-fecha_inicio')
+            limit_past = now - timezone.timedelta(days=30)
+            return qs.filter(fecha_inicio__gte=limit_past).order_by('-fecha_inicio')
 
-        if user.is_staff:
-            return SolicitudReserva.objects.all().order_by('-fecha_inicio')
-        
-        # Usuarios regulares logueados: tal vez solo sus solicitudes? 
-        # (Depende de si necesitan ver el calendario completo)
-        return SolicitudReserva.objects.all().order_by('-fecha_inicio')
+        return qs.order_by('-fecha_inicio')
 
     def perform_create(self, serializer):
         """Crea la solicitud y envía correos de notificación."""
@@ -139,13 +138,10 @@ class SolicitudReservaViewSet(viewsets.ModelViewSet):
         
         if not codigo:
             return Response({"detail": "Código de reserva requerido."}, status=400)
-            
-        print(f"--- public_manage SEARCH: code input='{codigo}' ---")
-        # Logueamos una muestra para ver qué hay en la DB
-        sample = list(SolicitudReserva.objects.values_list('codigo_reserva', flat=True)[:5])
-        print(f"--- public_manage SAMPLE DB: {sample} ---")
 
-        solicitud = SolicitudReserva.objects.filter(codigo_reserva__iexact=codigo).first()
+        solicitud = SolicitudReserva.objects.select_related('recurso', 'solicitante').filter(
+            codigo_reserva__iexact=codigo
+        ).first()
         if not solicitud:
             return Response({"detail": "Código de reserva inválido o no encontrado."}, status=404)
 
@@ -237,6 +233,8 @@ class ReservaSettingViewSet(viewsets.ModelViewSet):
         return [permissions.IsAuthenticated(), permissions.IsAdminUser()]
 
     def list(self, request, *args, **kwargs):
-        setting, _ = ReservaSetting.objects.get_or_create(id=1)
+        setting = ReservaSetting.objects.filter(id=1).first()
+        if setting is None:
+            setting, _ = ReservaSetting.objects.get_or_create(id=1)
         serializer = self.get_serializer(setting)
         return Response(serializer.data)

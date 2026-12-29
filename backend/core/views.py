@@ -688,3 +688,13 @@ class CiberseguridadCapacitacionViewSet(viewsets.ModelViewSet):
     serializer_class = CiberseguridadCapacitacionSerializer
     permission_classes = [permissions.DjangoModelPermissions]
 
+
+class HealthCheckView(APIView):
+    """Endpoint liviano de disponibilidad para frontend y healthcheck de Docker."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({'status': 'ok'}, status=status.HTTP_200_OK)
+
+

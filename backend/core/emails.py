@@ -92,6 +92,9 @@ def _safe_email(to_list, subject, html_body):
             _log_event(f"[SUCCESS] Enviado a {to_list} | {subject}")
         except Exception as e:
             _log_event(f"[ERROR] Falló envío a {to_list}: {str(e)}")
+        finally:
+            from django.db import connections
+            connections.close_all()
 
     threading.Thread(target=_send, daemon=True).start()
 
