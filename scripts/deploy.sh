@@ -45,6 +45,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=== SGAF deploy ==="
+if command -v git >/dev/null 2>&1 && [[ -d .git ]]; then
+  GIT_BRANCH="$(git branch --show-current 2>/dev/null || echo 'detached')"
+  GIT_COMMIT="$(git log -n 1 --oneline 2>/dev/null || echo 'desconocido')"
+  echo "  Rama:   ${GIT_BRANCH}"
+  echo "  Commit: ${GIT_COMMIT}"
+fi
 
 if [[ "$BACKUP" == true ]]; then
   echo ">>> Respaldo de base de datos..."
@@ -97,10 +103,22 @@ docker exec sgaf_backend_prod python manage.py migrate --noinput
 echo ">>> Archivos estáticos..."
 docker exec sgaf_backend_prod python manage.py collectstatic --noinput
 
+echo ">>> Verificando y recargando Nginx..."
+docker exec sgaf_frontend_prod nginx -t
+docker exec sgaf_frontend_prod nginx -s reload
+
+echo ">>> Verificación post-despliegue..."
+BUNDLE_FILE="$(docker exec sgaf_frontend_prod sh -c 'ls /usr/share/nginx/html/assets/index-*.js 2>/dev/null | head -n 1' || true)"
+HEALTH_STATUS="$(docker exec sgaf_backend_prod python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=5); print(r.status)" 2>/dev/null || echo 'ERROR')"
+NGINX_GZIP="$(docker exec sgaf_frontend_prod sh -c 'nginx -T 2>/dev/null | grep -m1 "gzip on;"' || echo 'no detectado')"
+
 PUBLIC_URL="$(sgaf_env_get .env SGAF_PUBLIC_URL)"
 echo ""
 echo "=== Despliegue completado ==="
-echo "  URL: ${PUBLIC_URL:-http://localhost}/login"
+echo "  Bundle:     ${BUNDLE_FILE:-desconocido}"
+echo "  API Health: ${HEALTH_STATUS}"
+echo "  Nginx gzip: ${NGINX_GZIP}"
+echo "  URL:        ${PUBLIC_URL:-http://localhost}/login"
 echo "  Logs: docker compose logs -f backend"
 echo ""
 echo "Si el login falla con 400, ejecute: ./scripts/sync_env_network.sh y docker compose up -d backend"
