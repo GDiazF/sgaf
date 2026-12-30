@@ -51,6 +51,7 @@ const FileUploader = ({ title, description, endpoint, buttonLabel, accept, multi
       const response = await api.post(endpoint, formData, {
         responseType: 'blob',
         headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 180000,
       })
 
       const url = window.URL.createObjectURL(new Blob([response.data]))
@@ -75,7 +76,13 @@ const FileUploader = ({ title, description, endpoint, buttonLabel, accept, multi
       setInputKey((k) => k + 1)
     } catch (err) {
       console.error('Error processing file:', err)
-      setError('Error al procesar. Revise el formato e intente nuevamente.')
+      if (err.code === 'ECONNABORTED' || err.response?.status === 504) {
+        setError(
+          'El procesamiento tardó demasiado tiempo. Si subió varios archivos grandes, intente en lotes más pequeños.',
+        )
+      } else {
+        setError('Error al procesar. Revise el formato e intente nuevamente.')
+      }
     } finally {
       setLoading(false)
     }
