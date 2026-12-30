@@ -76,9 +76,13 @@ const FileUploader = ({ title, description, endpoint, buttonLabel, accept, multi
       setInputKey((k) => k + 1)
     } catch (err) {
       console.error('Error processing file:', err)
-      if (err.code === 'ECONNABORTED' || err.response?.status === 504) {
+      if (
+        err.code === 'ECONNABORTED' ||
+        err.response?.status === 504 ||
+        err.response?.status === 502
+      ) {
         setError(
-          'El procesamiento tardó demasiado tiempo. Si subió varios archivos grandes, intente en lotes más pequeños.',
+          'El procesamiento tardó demasiado tiempo o el servidor no pudo completar la solicitud. Si subió varios archivos grandes, intente en lotes más pequeños.',
         )
       } else {
         setError('Error al procesar. Revise el formato e intente nuevamente.')
